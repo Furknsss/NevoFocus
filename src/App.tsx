@@ -1125,7 +1125,7 @@ export default function App() {
   const handleAddTask = async (taskData: Omit<FocusTask, 'id' | 'createdAt'>) => {
     const newTask: FocusTask = {
       ...taskData,
-      id: `task-${Date.now()}`,
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
       createdAt: Date.now(),
       userId: currentUser?.uid,
     };
@@ -1175,7 +1175,7 @@ export default function App() {
       const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
       const manualSession: FocusSession = {
-        id: `manual-task-${Date.now()}`,
+        id: `manual-task-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
         userId: currentUser?.uid,
         mode: 'forest',
         subjectId: `subj-${changed.subjectName}`,
