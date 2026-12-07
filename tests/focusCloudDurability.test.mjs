@@ -52,3 +52,12 @@ test('auto cloud backup is immediate for changes but does not exhaust Firestore 
  assert.match(app,/window\.addEventListener\('online', onOnline\)/);
  assert.match(app,/const retry = window\.setInterval/);
 });
+
+test('new Firebase sync preserves legacy snapshots and historic deletion IDs',()=>{
+ const sync=readFileSync('src/services/syncService.ts','utf8');
+ assert.match(sync,/getDocFromServer\(userRef\)/);
+ assert.match(sync,/oldArray\(oldUser,\['sessions','cloudSessionsSnapshot'\]\)/);
+ assert.match(sync,/oldArray\(legacy,\['tasks','cloudTasksSnapshot'\]\)/);
+ assert.match(sync,/deletedSessions\.add\(item\.id\)/);
+ assert.match(sync,/const localSessions = \[\.\.\.oldSessions, \.\.\.getStoredSessions\(\)/);
+});
