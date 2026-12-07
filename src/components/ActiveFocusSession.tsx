@@ -847,7 +847,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
         : subject.color;
 
     const session: FocusSession = {
-      id: `session-${Date.now()}`,
+      id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
       mode,
       subjectId:
         !selectedTaskId || subject.name === 'TYT Matematik' || mode === 'clock'
