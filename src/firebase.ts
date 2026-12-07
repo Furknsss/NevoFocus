@@ -101,17 +101,20 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   return errInfo;
 }
 
-// Test initial connection as required by skill
-export async function testConnection() {
+/** A real connection test must only read the authenticated owner's
+ * private document. /test/connection is intentionally forbidden by rules.
+ * Never issue this request automatically before Firebase Auth is ready. */
+export async function testConnection(): Promise<boolean> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return false;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'users', uid));
+    return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+    console.warn('[NevoFocus] Firebase verification failed:', error);
+    return false;
   }
 }
-testConnection();
 
 /**
  * Checks if a value is a Firestore FieldValue sentinel or special Firestore object
