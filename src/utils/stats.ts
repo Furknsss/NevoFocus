@@ -88,11 +88,11 @@ export function getLocalDateString(dateInput: Date | number = new Date()): strin
 export function getValidCompletedSessions(sessions: FocusSession[]): FocusSession[] {
   if (!Array.isArray(sessions)) return [];
   return sessions
-    .filter((s) => s && s.completed !== false && Number(s.completedSeconds) > 0)
+    .filter((s) => s && s.completed !== false && Number.isFinite(Number(s.completedSeconds)) && Number(s.completedSeconds) > 0)
     .map((s) => ({
       ...s,
       completedSeconds: Number(s.completedSeconds) || 0,
-      breakSeconds: Number(s.breakSeconds) || 0,
+      breakSeconds: Number.isFinite(Number(s.breakSeconds)) ? Math.max(0, Number(s.breakSeconds)) : 0,
       dateString: s.dateString || getLocalDateString(s.timestamp || Date.now()),
     }));
 }
@@ -176,7 +176,8 @@ export function calculateTodayMinutes(sessions: FocusSession[]): number {
     .filter((s) => s.dateString === todayStr)
     .reduce((acc, s) => acc + s.completedSeconds, 0);
   if (todaySeconds <= 0) return 0;
-  return Math.max(1, Math.round(todaySeconds / 60));
+  // Display whole minutes without converting a few seconds into a fake minute.
+  return Math.round(todaySeconds / 60);
 }
 
 /**
@@ -209,7 +210,7 @@ export function calculateWeeklyMinutes(sessions: FocusSession[]): number {
     .filter((s) => s.dateString >= mondayStr && s.dateString <= todayStr)
     .reduce((acc, s) => acc + s.completedSeconds, 0);
   if (weekSeconds <= 0) return 0;
-  return Math.max(1, Math.round(weekSeconds / 60));
+  return Math.round(weekSeconds / 60);
 }
 
 /**
@@ -235,7 +236,7 @@ export function calculateMonthlyStatsSummary(sessions: FocusSession[]): {
   }
 
   const totalSecs = monthSessions.reduce((acc, s) => acc + s.completedSeconds, 0);
-  const monthlyMinutes = totalSecs > 0 ? Math.max(1, Math.round(totalSecs / 60)) : 0;
+  const monthlyMinutes = totalSecs > 0 ? Math.round(totalSecs / 60) : 0;
   const activeDaysSet = new Set(monthSessions.map((s) => s.dateString));
 
   const subjectMap = new Map<string, number>();
