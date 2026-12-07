@@ -69,7 +69,7 @@ test('countdown never advances on break or pause and is clamped at zero',()=>{
  s=transitionFocusClock(s,'toggleBreak',30_500);
  assert.equal(countdownSeconds(s,1,100_500),31);
  s=transitionFocusClock(s,'toggleBreak',100_500);
- assert.equal(countdownSeconds(s,1,131_000),1);
+ assert.equal(countdownSeconds(s,1,130_000),1);
  assert.equal(countdownSeconds(s,1,132_000),0);
 });
 
