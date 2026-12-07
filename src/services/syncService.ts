@@ -215,10 +215,8 @@ export async function syncAllToFirestore(
       // backups/latest instead of per-record collections. Sync must import
       // these records before declaring the newer collections authoritative;
       // otherwise an early automatic retry can produce a false empty backup.
-      const oldArray = (data: Record<string, any>, keys: string[]): any[] => {
-        for (const key of keys) if (Array.isArray(data[key])) return data[key];
-        return [];
-      };
+      const oldArray = (data: Record<string, any>, keys: string[]): any[] =>
+        keys.flatMap(key => Array.isArray(data[key]) ? data[key] : []);
       const oldSessions = [
         ...oldArray(oldUser,['sessions','cloudSessionsSnapshot']),
         ...oldArray(legacy,['sessions','cloudSessionsSnapshot']),
@@ -227,6 +225,12 @@ export async function syncAllToFirestore(
         ...oldArray(oldUser,['tasks','cloudTasksSnapshot']),
         ...oldArray(legacy,['tasks','cloudTasksSnapshot']),
       ].map(item => normalizeCloudTask(item)).filter((item): item is FocusTask => item !== null);
+      for (const item of oldSessions) {
+        if ((item as FocusSession & {deleted?:boolean}).deleted) deletedSessions.add(item.id);
+      }
+      for (const item of oldTasks) {
+        if ((item as FocusTask & {deleted?:boolean}).deleted) deletedTasks.add(item.id);
+      }
 
       // Capture what was actually in this device at the beginning of the
       // reconciliation. A newly completed session during the network request
