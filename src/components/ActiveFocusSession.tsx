@@ -27,7 +27,8 @@ import { stopExamAudio } from '../services/examExperience';
 import { enterImmersiveFocusDisplay } from '../services/displayPreferences';
 import { isNativeFocusAvailable, nativeFocus } from '../services/nativeFocus';
 import { isTwaFocusPage } from '../services/twaFocusBridge';
-import { elapsedPreciseSecondsAtTransition } from '../utils/focusTimerTransitions';
+import { readFocusClock, transitionFocusClock, type FocusClockState } from '../utils/focusClock';
+import { accountCacheIsBound } from '../services/accountCache';
 import { SpotifyFocusWidget } from './visuals/SpotifyFocusWidget';
 import { NotificationPreviewModal } from './NotificationPreviewModal';
 import { soundEngine } from '../utils/audio';
@@ -169,6 +170,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
   const [isPaused, setIsPaused] = useState<boolean>(() => Boolean(savedState?.isPaused));
   const [isCampActive, setIsCampActive] = useState<boolean>(() => Boolean(savedState?.isCampActive));
   const [breakCount, setBreakCount] = useState<number>(() => savedState?.breakCount || 0);
+  const breakCountRef = useRef<number>(savedState?.breakCount || 0);
   const [clockStyle, setClockStyle] = useState<'ipad' | 'flip'>(() => savedState?.clockStyle || 'ipad');
 
   const isPausedRef = useRef<boolean>(isPaused);
@@ -176,21 +178,24 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
   isPausedRef.current = isPaused;
   isCampActiveRef.current = isCampActive;
 
-  const computeCurrentFocusSeconds = useCallback(() => {
-    if (isPausedRef.current || isCampActiveRef.current) {
-      return accumulatedFocusSecondsRef.current;
-    }
-    const delta = Math.max(0, (Date.now() - anchorTimestampRef.current) / 1000);
-    return accumulatedFocusSecondsRef.current + delta;
-  }, []);
+  // Both counters use one shared snapshot; pausing cannot accidentally charge
+  // the same wall-clock interval to both study and break.
+  const clockState = useCallback((): FocusClockState => ({
+    focusSeconds: accumulatedFocusSecondsRef.current,
+    breakSeconds: accumulatedBreakSecondsRef.current,
+    focusAnchorMs: anchorTimestampRef.current,
+    breakAnchorMs: breakAnchorTimestampRef.current,
+    paused: isPausedRef.current,
+    onBreak: isCampActiveRef.current,
+    breakCount: breakCountRef.current,
+  }), []);
 
-  const computeCurrentBreakSeconds = useCallback(() => {
-    if (!isCampActiveRef.current || isPausedRef.current) {
-      return accumulatedBreakSecondsRef.current;
-    }
-    const delta = Math.max(0, (Date.now() - breakAnchorTimestampRef.current) / 1000);
-    return accumulatedBreakSecondsRef.current + delta;
-  }, []);
+  const computeCurrentFocusSeconds = useCallback(
+    () => readFocusClock(clockState(), Date.now()).focusSeconds, [clockState]
+  );
+  const computeCurrentBreakSeconds = useCallback(
+    () => readFocusClock(clockState(), Date.now()).breakSeconds, [clockState]
+  );
 
   const [elapsedCountUp, setElapsedCountUp] = useState<number>(() => Math.floor(computeCurrentFocusSeconds()));
   const [secondsRemaining, setSecondsRemaining] = useState<number>(() =>
@@ -259,12 +264,14 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     MOTIVATIONAL_QUOTES[Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length)]
   );
   const lastCloudSyncRef = useRef<number>(0);
+  const lastRemoteUpdatedAtRef = useRef<number>(0);
+  // Only the device that most recently interacted with the session may
+  // send live state updates. This prevents devices fighting over break/pause.
+  const liveOwnerDeviceRef = useRef<string>(myDeviceId);
 
   const getEffectiveUid = useCallback(() => {
-    return (
-      auth.currentUser?.uid ||
-      (typeof window !== 'undefined' ? localStorage.getItem('fokus_user_uid') : null)
-    );
+    const uid = auth.currentUser?.uid || '';
+    return uid && accountCacheIsBound(uid) ? uid : null;
   }, []);
 
   // Persist state immediately to localStorage and optionally force-sync to Firestore
@@ -306,7 +313,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
         elapsedCountUp: currentFocusSecs,
         secondsRemaining: currentRemSecs,
         breakSeconds: currentBreakSecs,
-        breakCount,
+        breakCount: breakCountRef.current,
         isCampActive: isCampActiveRef.current,
         isPaused: isPausedRef.current,
       };
@@ -318,7 +325,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       }
 
       const userId = getEffectiveUid();
-      if (userId && (forceCloudSync || now - lastCloudSyncRef.current > 4000)) {
+      if (userId && liveOwnerDeviceRef.current === myDeviceId && (forceCloudSync || now - lastCloudSyncRef.current > 4000)) {
         lastCloudSyncRef.current = now;
         const cloudPayload = {
           deviceId: myDeviceId,
@@ -336,7 +343,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
           isPaused: isPausedRef.current,
           isCampActive: isCampActiveRef.current,
           breakSeconds: currentBreakSecs,
-          breakCount,
+          breakCount: breakCountRef.current,
           timerType: currentTimerType,
           selectedTreeSpecies: selectedTreeSpecies || null,
           originAirport: originAirport || null,
@@ -406,7 +413,6 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       selectedTaskId,
       selectedTaskTitle,
       selectedTreeSpecies,
-      breakCount,
       getEffectiveUid,
     ]
   );
@@ -533,73 +539,38 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     };
   }, []);
 
-  // Pause / Resume with exact Wall-Clock Anchor updates
+  const applyClockTransition = useCallback((action: 'togglePause' | 'toggleBreak') => {
+    const next = transitionFocusClock(clockState(), action, Date.now());
+    accumulatedFocusSecondsRef.current = next.focusSeconds;
+    accumulatedBreakSecondsRef.current = next.breakSeconds;
+    anchorTimestampRef.current = next.focusAnchorMs;
+    breakAnchorTimestampRef.current = next.breakAnchorMs;
+    isPausedRef.current = next.paused;
+    isCampActiveRef.current = next.onBreak;
+    breakCountRef.current = next.breakCount;
+    setIsPaused(next.paused);
+    setIsCampActive(next.onBreak);
+    setBreakCount(next.breakCount);
+    setElapsedCountUp(Math.floor(next.focusSeconds));
+    setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - next.focusSeconds)));
+    setBreakSeconds(Math.floor(next.breakSeconds));
+    liveOwnerDeviceRef.current = myDeviceId;
+    lastCloudSyncRef.current = 0; // acquire ownership on next immediate upload
+    persistSessionState(true);
+    syncNativeState();
+  }, [clockState, myDeviceId, totalSeconds, persistSessionState, syncNativeState]);
+
   const handleTogglePause = useCallback(() => {
     soundEngine.playClick();
-    const now = Date.now();
+    applyClockTransition('togglePause');
+    if (!isPausedRef.current) backgroundFocus.startKeepAlive();
+  }, [applyClockTransition]);
 
-    if (!isPausedRef.current) {
-      // Going into pause: lock in elapsed time up to right now
-      if (!isCampActiveRef.current) {
-        const delta = Math.max(0, (now - anchorTimestampRef.current) / 1000);
-        accumulatedFocusSecondsRef.current += delta;
-      } else {
-        const bDelta = Math.max(0, (now - breakAnchorTimestampRef.current) / 1000);
-        accumulatedBreakSecondsRef.current += bDelta;
-      }
-      anchorTimestampRef.current = now;
-      breakAnchorTimestampRef.current = now;
-      isPausedRef.current = true;
-      setIsPaused(true);
-    } else {
-      // Resuming from pause: reset anchors to right now
-      anchorTimestampRef.current = now;
-      breakAnchorTimestampRef.current = now;
-      isPausedRef.current = false;
-      setIsPaused(false);
-      backgroundFocus.startKeepAlive();
-    }
-
-    setElapsedCountUp(Math.floor(computeCurrentFocusSeconds()));
-    setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - computeCurrentFocusSeconds())));
-    setBreakSeconds(Math.floor(computeCurrentBreakSeconds()));
-    persistSessionState(true);
-    syncNativeState();
-  }, [computeCurrentFocusSeconds, computeCurrentBreakSeconds, totalSeconds, persistSessionState, syncNativeState]);
-
-  // Thematic Break toggle with exact Wall-Clock Anchor updates
   const toggleThematicBreak = useCallback(() => {
-    const now = Date.now();
-    // Capture the pause state BEFORE clearing it. Otherwise a break started
-    // during a pause would incorrectly add the entire paused interval as work.
-    const wasPaused = isPausedRef.current;
-    if (wasPaused) {
-      isPausedRef.current = false;
-      setIsPaused(false);
-    }
-    if (!isCampActiveRef.current) {
-      accumulatedFocusSecondsRef.current += elapsedPreciseSecondsAtTransition(
-        anchorTimestampRef.current, now, wasPaused
-      );
-      breakAnchorTimestampRef.current = now;
-      isCampActiveRef.current = true;
-      setIsCampActive(true);
-      setBreakCount((prev) => prev + 1);
-    } else {
-      accumulatedBreakSecondsRef.current += elapsedPreciseSecondsAtTransition(
-        breakAnchorTimestampRef.current, now, wasPaused
-      );
-      anchorTimestampRef.current = now;
-      isCampActiveRef.current = false;
-      setIsCampActive(false);
-    }
-
-    setElapsedCountUp(Math.floor(computeCurrentFocusSeconds()));
-    setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - computeCurrentFocusSeconds())));
-    setBreakSeconds(Math.floor(computeCurrentBreakSeconds()));
-    persistSessionState(true);
-    syncNativeState();
-  }, [computeCurrentFocusSeconds, computeCurrentBreakSeconds, totalSeconds, persistSessionState, syncNativeState]);
+    soundEngine.playClick();
+    applyClockTransition('toggleBreak');
+    if (!isCampActiveRef.current) backgroundFocus.startKeepAlive();
+  }, [applyClockTransition]);
 
   // Register pause & break handlers for Lock-Screen MediaSession, PiP Capsule & Service Worker notification buttons
   useEffect(() => {
