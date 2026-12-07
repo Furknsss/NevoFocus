@@ -29,6 +29,8 @@ import { isNativeFocusAvailable, nativeFocus } from '../services/nativeFocus';
 import { isTwaFocusPage } from '../services/twaFocusBridge';
 import { readFocusClock, transitionFocusClock, type FocusClockState } from '../utils/focusClock';
 import { accountCacheIsBound } from '../services/accountCache';
+import { syncAllToFirestore } from '../services/syncService';
+import { saveSession, getStoredSessions, getStoredTasks, getStoredProfile } from '../utils/storage';
 import { SpotifyFocusWidget } from './visuals/SpotifyFocusWidget';
 import { NotificationPreviewModal } from './NotificationPreviewModal';
 import { soundEngine } from '../utils/audio';
@@ -216,6 +218,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
   const [showAbandonModal, setShowAbandonModal] = useState(false);
   const [showCompletionModal, setShowCompletionModal] = useState(false);
   const [completedSessionData, setCompletedSessionData] = useState<FocusSession | null>(null);
+  const [sessionSaveWarning, setSessionSaveWarning] = useState<string | null>(null);
   const isSessionEndedRef = useRef<boolean>(false);
 
   // Background Notification Preview Modal
@@ -827,8 +830,9 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     const pad = (n: number) => String(n).padStart(2, '0');
 
     // Tamamla tuşuna basıldığında (erken de olsa) o ana kadar geçen gerçek odak süresi esas alınır
-    const actualCompletedSeconds = Math.max(1, finalFocusSecs);
-    const actualCompletedMinutes = Math.max(1, Math.round(actualCompletedSeconds / 60));
+    // Never inflate a zero-length focus into a fictional second or minute.
+    const actualCompletedSeconds = Math.max(0, Math.floor(finalFocusSecs));
+    const actualCompletedMinutes = Math.round(actualCompletedSeconds / 60);
 
     const resolvedSubjectName = selectedTaskTitle
       ? subject.name
@@ -852,7 +856,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       subjectColor: resolvedSubjectColor,
       plannedMinutes,
       completedSeconds: actualCompletedSeconds,
-      breakSeconds: finalBreakSecs,
+      breakSeconds: Math.max(0, Math.floor(finalBreakSecs)),
       completed: isCompletedNaturally,
       timestamp: Date.now(),
       dateString: getLocalDateString(startD),
@@ -901,11 +905,32 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       }
     }
 
-    // Immediately save completed session to localStorage so even if page is refreshed while viewing the modal, stats are saved
+    // The completion popup is NOT a storage transaction. Store immediately,
+    // then queue a verified Firebase write even if the user never taps
+    // "İstatistiklere Kaydet". Repeating the same ID is idempotent.
+    let localSaved = false;
     try {
       saveSession(session);
-    } catch {}
-
+      localSaved = getStoredSessions().some(item => item.id === session.id);
+    } catch (error) {
+      console.error('[NevoFocus] Final focus record local storage failed:', error);
+    }
+    const uid = getEffectiveUid();
+    if (uid) {
+      void syncAllToFirestore(
+        auth.currentUser,
+        localSaved ? getStoredSessions() : [session, ...getStoredSessions()],
+        getStoredTasks(),
+        getStoredProfile()
+      ).then(result => {
+        if (!result.success) console.warn('[NevoFocus] Final focus backup pending retry:', result.message);
+      }).catch(error => console.warn('[NevoFocus] Final focus backup pending retry:', error));
+    }
+    if (!localSaved) {
+      // Keep the record in React state while the student stays in the app.
+      // Never misrepresent failed local persistence as a confirmed backup.
+      setSessionSaveWarning('Cihazın yerel depolamasına kayıt yazılamadı. Bu ekranı kapatmadan depolama alanını kontrol et ve internet bağlantısı sağla.');
+    }
     setCompletedSessionData(session);
     setShowCompletionModal(true);
   };
@@ -1336,6 +1361,11 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
               {mode === 'exam' && '🕰️ ÖSYM Saat denemen başarıyla kaydedildi!'}
             </p>
 
+            {sessionSaveWarning && (
+              <p role="alert" className="mb-4 rounded-xl border border-red-400/40 bg-red-950/70 p-3 text-xs font-semibold text-red-200">
+                {sessionSaveWarning}
+              </p>
+            )}
             {/* Recap */}
             <div className="grid grid-cols-3 gap-2 p-3.5 rounded-2xl bg-neutral-900/80 border border-neutral-800 mb-6 text-left">
               <div>
