@@ -21,6 +21,7 @@ export interface ActiveFocusData {
   isPaused: boolean;
   isCampActive?: boolean;
   breakSeconds?: number;
+  breakCount?: number;
   timerType: 'countdown' | 'stopwatch';
   selectedTreeSpecies?: string;
   originAirport?: any;
