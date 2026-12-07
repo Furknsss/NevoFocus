@@ -520,8 +520,12 @@ export default function App() {
         const sessionsCol = collection(db, 'users', user.uid, 'sessions');
         const unsubSessions = onSnapshot(
           sessionsCol,
+          { includeMetadataChanges: true },
           (snapshot) => {
             if (!alive || myEpoch !== authEpoch || auth.currentUser?.uid !== user.uid) return;
+            // Cache snapshots may contain older device history, and pending
+            // local writes are NOT verified cloud copies. Wait for server.
+            if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
             const cloud: (FocusSession & {deleted?: boolean;updatedAt?:number})[] = [];
             snapshot.forEach(d => {
               const data = {...d.data(), id:d.id} as FocusSession & {deleted?:boolean;updatedAt?:number};
@@ -543,8 +547,10 @@ export default function App() {
         const tasksCol = collection(db, 'users', user.uid, 'tasks');
         const unsubTasks = onSnapshot(
           tasksCol,
+          { includeMetadataChanges: true },
           (snapshot) => {
             if (!alive || myEpoch !== authEpoch || auth.currentUser?.uid !== user.uid) return;
+            if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
             const cloud: (FocusTask & {deleted?:boolean;updatedAt?:number})[] = [];
             snapshot.forEach(d => {
               const data = {...d.data(), id:d.id} as FocusTask & {deleted?:boolean;updatedAt?:number};
