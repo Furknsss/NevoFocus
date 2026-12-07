@@ -33,6 +33,7 @@ export interface FocusTask {
   plannedMinutes: number;
   isCompleted: boolean;
   createdAt: number;
+  updatedAt?: number; // last local/remote task edit, for conflict resolution
   dateString?: string; // YYYY-MM-DD for day-by-day task planning & tracking
   flightOrigin?: string;
   flightDestination?: string;
@@ -58,6 +59,8 @@ export interface FocusSession {
   plannedMinutes: number;
   completedSeconds: number;
   breakSeconds?: number;
+  breakCount?: number; // number of actual breaks, independent of pause taps
+  updatedAt?: number; // stable record revision across devices
   completed: boolean;
   timestamp: number; // ms
   dateString: string; // YYYY-MM-DD
