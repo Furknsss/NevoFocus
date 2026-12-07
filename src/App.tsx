@@ -655,6 +655,7 @@ export default function App() {
                   isPaused,
                   isCampActive,
                   breakSeconds: parseNumericField(data.breakSeconds, 0),
+                  breakCount: parseNumericField(data.breakCount, 0),
                   timerType: data.timerType === 'stopwatch' ? 'stopwatch' : 'countdown',
                   selectedTreeSpecies: data.selectedTreeSpecies,
                   originAirport: data.originAirport,
@@ -2014,10 +2015,11 @@ export default function App() {
                   isFinished:true,isActive:false,startedAt:activeSession.startedAt,
                   updatedAt:Date.now(),
                 },{merge:true}).catch(()=>{});
-                const result=await syncAllToFirestore(
+                void syncAllToFirestore(
                   auth.currentUser,updated,getStoredTasks(),getStoredProfile()
-                );
-                if(!result.success)console.warn('Mini focus Firebase save queued for retry:',result.message);
+                ).then(result => {
+                  if(!result.success)console.warn('Mini focus Firebase save queued for retry:',result.message);
+                }).catch(error => console.warn('Mini focus Firebase retry pending:',error));
               }catch(err){console.warn('Mini focus Firebase sync pending:',err);}
             }
             try{localStorage.removeItem('fokus_active_session_running');}catch{}
