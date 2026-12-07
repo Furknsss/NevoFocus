@@ -30,7 +30,7 @@ test('mini completed session never invents 1 second or mislabels start date',()=
  assert.match(miniBlock,/dateString:getLocalDateString\(started\)/);
  assert.match(miniBlock,/startTimeString:\x60\$\{pad\(started\.getHours\(\)\)/);
  assert.doesNotMatch(miniBlock,/Math\.max\(1, liveElapsed \|\| 1\)/);
- assert.match(miniBlock,/finishingMiniSessionRef\.current===sessionKey/);
+ assert.match(miniBlock,/finishingMiniSessionRef\.current\s*===\s*sessionKey/);
 });
 test('minimized break count survives local storage and live cloud session',()=>{
  assert.match(mini,/breakCount\?: number/);
