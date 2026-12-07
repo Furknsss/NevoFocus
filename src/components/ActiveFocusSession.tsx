@@ -219,6 +219,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
   const [showCompletionModal, setShowCompletionModal] = useState(false);
   const [completedSessionData, setCompletedSessionData] = useState<FocusSession | null>(null);
   const [sessionSaveWarning, setSessionSaveWarning] = useState<string | null>(null);
+  const [cloudSaveState, setCloudSaveState] = useState<'idle' | 'saving' | 'verified' | 'pending' | 'local-only'>('idle');
   const isSessionEndedRef = useRef<boolean>(false);
 
   // Background Notification Preview Modal
@@ -917,14 +918,26 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     }
     const uid = getEffectiveUid();
     if (uid) {
+      setCloudSaveState('saving');
       void syncAllToFirestore(
         auth.currentUser,
         localSaved ? getStoredSessions() : [session, ...getStoredSessions()],
         getStoredTasks(),
         getStoredProfile()
       ).then(result => {
-        if (!result.success) console.warn('[NevoFocus] Final focus backup pending retry:', result.message);
-      }).catch(error => console.warn('[NevoFocus] Final focus backup pending retry:', error));
+        if (result.success) {
+          setCloudSaveState('verified');
+          setSessionSaveWarning(null);
+        } else {
+          setCloudSaveState('pending');
+          console.warn('[NevoFocus] Final focus backup pending retry:', result.message);
+        }
+      }).catch(error => {
+        setCloudSaveState('pending');
+        console.warn('[NevoFocus] Final focus backup pending retry:', error);
+      });
+    } else {
+      setCloudSaveState('local-only');
     }
     if (!localSaved) {
       // Keep the record in React state while the student stays in the app.
@@ -1366,6 +1379,17 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
                 {sessionSaveWarning}
               </p>
             )}
+            <p aria-live="polite" className={`mb-3 text-xs font-semibold ${cloudSaveState === 'verified' ? 'text-emerald-300' : cloudSaveState === 'pending' || cloudSaveState === 'local-only' ? 'text-amber-300' : 'text-neutral-400'}`}>
+              {cloudSaveState === 'verified'
+                ? '✓ Firebase sunucusunda doğrulandı'
+                : cloudSaveState === 'saving'
+                ? 'Bulut kaydı doğrulanıyor…'
+                : cloudSaveState === 'pending'
+                ? 'Bulut kaydı beklemede · bağlantı düzelince otomatik yeniden denenecek'
+                : cloudSaveState === 'local-only'
+                ? 'Yalnızca cihazda kayıtlı · bulut için Google hesabıyla giriş yap'
+                : 'Çalışma kaydı hazırlanıyor'}
+            </p>
             {/* Recap */}
             <div className="grid grid-cols-3 gap-2 p-3.5 rounded-2xl bg-neutral-900/80 border border-neutral-800 mb-6 text-left">
               <div>
