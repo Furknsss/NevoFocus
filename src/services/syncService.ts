@@ -217,18 +217,18 @@ export async function syncAllToFirestore(
       // otherwise an early automatic retry can produce a false empty backup.
       const oldArray = (data: Record<string, any>, keys: string[]): any[] =>
         keys.flatMap(key => Array.isArray(data[key]) ? data[key] : []);
-      const oldSessions = [
+      const legacySessions = [
         ...oldArray(oldUser,['sessions','cloudSessionsSnapshot']),
         ...oldArray(legacy,['sessions','cloudSessionsSnapshot']),
       ].map(item => normalizeCloudSession(item)).filter((item): item is FocusSession => item !== null);
-      const oldTasks = [
+      const legacyTasks = [
         ...oldArray(oldUser,['tasks','cloudTasksSnapshot']),
         ...oldArray(legacy,['tasks','cloudTasksSnapshot']),
       ].map(item => normalizeCloudTask(item)).filter((item): item is FocusTask => item !== null);
-      for (const item of oldSessions) {
+      for (const item of legacySessions) {
         if ((item as FocusSession & {deleted?:boolean}).deleted) deletedSessions.add(item.id);
       }
-      for (const item of oldTasks) {
+      for (const item of legacyTasks) {
         if ((item as FocusTask & {deleted?:boolean}).deleted) deletedTasks.add(item.id);
       }
 
@@ -237,8 +237,8 @@ export async function syncAllToFirestore(
       // must NEVER be replaced by this older server snapshot.
       const baselineLocalSessions = JSON.stringify(getStoredSessions());
       const baselineLocalTasks = JSON.stringify(getStoredTasks());
-      const localSessions = [...oldSessions, ...getStoredSessions(), ...(sessions || [])].filter(item => item && item.id);
-      const localTasks = [...oldTasks, ...getStoredTasks(), ...(tasks || [])].filter(item => item && item.id);
+      const localSessions = [...legacySessions, ...getStoredSessions(), ...(sessions || [])].filter(item => item && item.id);
+      const localTasks = [...legacyTasks, ...getStoredTasks(), ...(tasks || [])].filter(item => item && item.id);
       const allSessions = mergeSyncedRecords(localSessions, cloudSessions, deletedSessions, 'session');
       const allTasks = mergeSyncedRecords(localTasks, cloudTasks, deletedTasks, 'task');
 
