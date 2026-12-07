@@ -59,5 +59,5 @@ test('new Firebase sync preserves legacy snapshots and historic deletion IDs',()
  assert.match(sync,/oldArray\(oldUser,\['sessions','cloudSessionsSnapshot'\]\)/);
  assert.match(sync,/oldArray\(legacy,\['tasks','cloudTasksSnapshot'\]\)/);
  assert.match(sync,/deletedSessions\.add\(item\.id\)/);
- assert.match(sync,/const localSessions = \[\.\.\.oldSessions, \.\.\.getStoredSessions\(\)/);
+ assert.match(sync,/const localSessions = \[\.\.\.legacySessions, \.\.\.getStoredSessions\(\)/);
 });
