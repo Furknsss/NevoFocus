@@ -1540,6 +1540,7 @@ export default function App() {
               let accBreak = 0;
               let isPausedVal = false;
               let isCampVal = false;
+              let breakCount = 0;
               let startTs = Date.now();
               try {
                 const raw = localStorage.getItem('fokus_active_session_running');
@@ -1554,6 +1555,7 @@ export default function App() {
                   accBreak = parsed?.accumulatedBreakSeconds ?? parsed?.breakSeconds ?? 0;
                   isPausedVal = Boolean(parsed?.isPaused);
                   isCampVal = Boolean(parsed?.isCampActive);
+                  breakCount = Number(parsed?.breakCount) || 0;
                   startTs = parsed?.startTime || Date.now() - elapsed * 1000;
                 }
               } catch {}
@@ -1570,6 +1572,7 @@ export default function App() {
                 accumulatedBreakSeconds: accBreak,
                 isPaused: isPausedVal,
                 isCampActive: isCampVal,
+                breakCount,
                 timerType: timerType,
                 selectedTaskId: selectedTask?.id,
                 selectedTaskTitle: selectedTask?.title,
