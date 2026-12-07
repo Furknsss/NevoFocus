@@ -1008,7 +1008,7 @@ export default function App() {
       try {
         const sessionDocRef = doc(db, 'users', effectiveUid, 'sessions', finalSession.id);
         await safeSetDoc(sessionDocRef, {
-          ...finalSession,
+          ...updated.find(s => s.id === finalSession.id),
           note: finalSession.note || '',
           taskId: finalSession.taskId || null,
           userId: effectiveUid,
@@ -1129,7 +1129,7 @@ export default function App() {
     if (currentUser) {
       try {
         const taskDocRef = doc(db, 'users', currentUser.uid, 'tasks', newTask.id);
-        await safeSetDoc(taskDocRef, { ...newTask, deleted: false });
+        await safeSetDoc(taskDocRef, { ...updated.find(t => t.id === newTask.id), userId: currentUser.uid, deleted: false });
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `users/${currentUser.uid}/tasks/${newTask.id}`);
       }
@@ -1148,8 +1148,11 @@ export default function App() {
         await safeSetDoc(
           taskDocRef,
           {
-            isCompleted: changed.isCompleted,
-            updatedAt: Date.now(),
+            ...changed,
+            id: taskId,
+            userId: currentUser.uid,
+            deleted: false,
+            updatedAt: (changed as FocusTask & {updatedAt?:number}).updatedAt || Date.now(),
           },
           { merge: true }
         );
@@ -1195,7 +1198,7 @@ export default function App() {
       if (currentUser) {
         try {
           const sessionDocRef = doc(db, 'users', currentUser.uid, 'sessions', manualSession.id);
-          await safeSetDoc(sessionDocRef, manualSession);
+          await safeSetDoc(sessionDocRef, { ...updatedSessions.find(s => s.id === manualSession.id), userId: currentUser.uid, deleted: false });
 
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, `users/${currentUser.uid}/sessions/${manualSession.id}`);
