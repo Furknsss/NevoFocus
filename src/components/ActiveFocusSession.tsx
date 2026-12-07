@@ -471,10 +471,19 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
         accumulatedBreakSecondsRef.current = Math.max(0, state.elapsedBreakSeconds);
         anchorTimestampRef.current = now;
         breakAnchorTimestampRef.current = now;
+        if (controlsChanged && !isCampActiveRef.current && state.isBreakActive) {
+          breakCountRef.current += 1;
+          setBreakCount(breakCountRef.current);
+        }
         isPausedRef.current = state.isPaused;
         isCampActiveRef.current = state.isBreakActive;
         setIsPaused(state.isPaused);
         setIsCampActive(state.isBreakActive);
+        if (controlsChanged) {
+          // A notification button on THIS device becomes the session owner.
+          liveOwnerDeviceRef.current = myDeviceId;
+          lastCloudSyncRef.current = 0;
+        }
         const focus = computeCurrentFocusSeconds();
         setElapsedCountUp(Math.floor(focus));
         setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - focus)));
@@ -627,59 +636,73 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     }
   };
 
-  // Real-time Cross-Device Listener: If another device pauses, resumes, or finishes, sync immediately!
+  // A remote device may control the SAME session; old cache snapshots and
+  // different session IDs are never allowed to rewind our local counters.
+  const finishFromOtherDeviceRef = useRef(onAbandonSession);
+  finishFromOtherDeviceRef.current = onAbandonSession;
   useEffect(() => {
-    const userId = getEffectiveUid();
-    if (!userId) return;
-
-    const activeDocRef = doc(db, 'users', userId, 'active_focus', 'current');
+    const uid = getEffectiveUid();
+    if (!uid) return;
+    const activeDocRef = doc(db, 'users', uid, 'active_focus', 'current');
     const unsub = onSnapshot(
       activeDocRef,
+      { includeMetadataChanges: true },
       (snap) => {
-        if (!snap.exists()) return;
+        if (snap.metadata.fromCache || snap.metadata.hasPendingWrites ||
+            !snap.exists() || isSessionEndedRef.current) return;
+        if (auth.currentUser?.uid !== uid || !accountCacheIsBound(uid)) return;
         const data = snap.data();
-        if (!data) return;
-
-        // Only apply remote state changes if triggered by another device or if paused/camp state changed
-        if (
-          data.lastUpdatedByDeviceId &&
-          data.lastUpdatedByDeviceId !== myDeviceId
-        ) {
-          if (typeof data.anchorTimestamp === 'number') {
-            anchorTimestampRef.current = data.anchorTimestamp;
-          }
-          if (typeof data.accumulatedFocusSeconds === 'number') {
-            accumulatedFocusSecondsRef.current = data.accumulatedFocusSeconds;
-          }
-          if (typeof data.breakAnchorTimestamp === 'number') {
-            breakAnchorTimestampRef.current = data.breakAnchorTimestamp;
-          }
-          if (typeof data.accumulatedBreakSeconds === 'number') {
-            accumulatedBreakSecondsRef.current = data.accumulatedBreakSeconds;
-          }
-          const nextPaused = Boolean(data.isPaused);
-          const nextCamp = Boolean(data.isCampActive);
-          isPausedRef.current = nextPaused;
-          isCampActiveRef.current = nextCamp;
-          setIsPaused(nextPaused);
-          setIsCampActive(nextCamp);
-          if (data.timerType === 'stopwatch' || data.timerType === 'countdown') {
-            setCurrentTimerType(data.timerType);
-          }
-
-          const fSecs = computeCurrentFocusSeconds();
-          setElapsedCountUp(Math.floor(fSecs));
-          setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - fSecs)));
-          setBreakSeconds(Math.floor(computeCurrentBreakSeconds()));
+        if (!data || typeof data.startedAt !== 'number' ||
+            String(data.startedAt) !== String(startTimeRef.current)) return;
+        const updatedAt = Number(data.updatedAt) || 0;
+        if (!updatedAt || updatedAt <= lastRemoteUpdatedAtRef.current ||
+            updatedAt <= lastCloudSyncRef.current ||
+            data.lastUpdatedByDeviceId === myDeviceId) return;
+        lastRemoteUpdatedAtRef.current = updatedAt;
+        if (data.isFinished || data.isActive === false) {
+          isSessionEndedRef.current = true;
+          markSessionTerminated(startTimeRef.current);
+          backgroundFocus.stopAll();
+          if (isNativeFocusAvailable) void nativeFocus.stop();
+          finishFromOtherDeviceRef.current(undefined);
+          return;
         }
+        if (!data.lastUpdatedByDeviceId) return;
+        liveOwnerDeviceRef.current = data.lastUpdatedByDeviceId;
+        const startedBreak = !isCampActiveRef.current && Boolean(data.isCampActive);
+        if (typeof data.accumulatedFocusSeconds === 'number')
+          accumulatedFocusSecondsRef.current = Math.max(0, data.accumulatedFocusSeconds);
+        if (typeof data.accumulatedBreakSeconds === 'number')
+          accumulatedBreakSecondsRef.current = Math.max(0, data.accumulatedBreakSeconds);
+        if (typeof data.anchorTimestamp === 'number')
+          anchorTimestampRef.current = data.anchorTimestamp;
+        if (typeof data.breakAnchorTimestamp === 'number')
+          breakAnchorTimestampRef.current = data.breakAnchorTimestamp;
+        isPausedRef.current = Boolean(data.isPaused);
+        isCampActiveRef.current = Boolean(data.isCampActive);
+        setIsPaused(isPausedRef.current);
+        setIsCampActive(isCampActiveRef.current);
+        if (typeof data.breakCount === 'number' && Number.isFinite(data.breakCount)) {
+          breakCountRef.current = Math.max(breakCountRef.current, data.breakCount);
+        } else if (startedBreak) {
+          breakCountRef.current += 1;
+        }
+        setBreakCount(breakCountRef.current);
+        if (data.timerType === 'stopwatch' || data.timerType === 'countdown') {
+          setCurrentTimerType(data.timerType);
+        }
+        const next = readFocusClock(clockState(), Date.now());
+        setElapsedCountUp(Math.floor(next.focusSeconds));
+        setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - next.focusSeconds)));
+        setBreakSeconds(Math.floor(next.breakSeconds));
+        // Adopt remote notification state but do not publish it back: it
+        // belongs to the other device until this user operates a local button.
+        syncNativeState();
       },
-      () => {
-        // ignore
-      }
+      (error) => console.warn('[NevoFocus] Remote session control unavailable:', error)
     );
-
     return () => unsub();
-  }, [getEffectiveUid, myDeviceId, computeCurrentFocusSeconds, computeCurrentBreakSeconds, totalSeconds]);
+  }, [getEffectiveUid, myDeviceId, clockState, syncNativeState, totalSeconds]);
 
   const elapsedSeconds = currentTimerType === 'stopwatch' ? elapsedCountUp : Math.max(0, totalSeconds - secondsRemaining);
   const progress = Math.min(1, Math.max(0, elapsedSeconds / Math.max(1, totalSeconds)));
