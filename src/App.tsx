@@ -114,6 +114,75 @@ export default function App() {
   const [cloudActiveSession, setCloudActiveSession] = useState<ActiveFocusData | null>(null);
   const finishingMiniSessionRef = useRef<string | null>(null);
   const [localMinimizedSession, setLocalMinimizedSession] = useState<ActiveFocusData | null>(null);
+  // Reconcile Android foreground-service controls even when the immersive
+  // screen is minimized. The notification's Pause/Mola button may be pressed
+  // while the browser/WebView is asleep; the mini pill must not lag or drift.
+  useEffect(() => {
+    const key = localMinimizedSession?.startedAt;
+    if (!key || isSessionActive) return;
+    let disposed = false;
+    let inFlight = false;
+    const refresh = async () => {
+      if (disposed || inFlight || !isNativeFocusAvailable || document.hidden) return;
+      inFlight = true;
+      try {
+        const state = await nativeFocus.getState();
+        if (disposed || !state.active || state.sessionKey !== String(key)) return;
+        const now = Date.now();
+        setLocalMinimizedSession(prev => {
+          if (!prev || prev.startedAt !== key) return prev;
+          const expected = readFocusClock({
+            focusSeconds:prev.accumulatedFocusSeconds ?? prev.elapsedSeconds ?? 0,
+            breakSeconds:prev.accumulatedBreakSeconds ?? prev.breakSeconds ?? 0,
+            focusAnchorMs:prev.anchorTimestamp ?? now,
+            breakAnchorMs:prev.breakAnchorTimestamp ?? now,
+            paused:prev.isPaused, onBreak:Boolean(prev.isCampActive),
+            breakCount:prev.breakCount ?? 0,
+          },now);
+          const controlsChanged = prev.isPaused !== state.isPaused
+            || Boolean(prev.isCampActive) !== state.isBreakActive;
+          const drifted = Math.abs(expected.focusSeconds-state.elapsedFocusSeconds)>1.25
+            || Math.abs(expected.breakSeconds-state.elapsedBreakSeconds)>1.25;
+          if (!controlsChanged && !drifted) return prev;
+          const nextBreakCount=(prev.breakCount ?? 0)
+            + (controlsChanged && !prev.isCampActive && state.isBreakActive ? 1 : 0);
+          const patch={
+            isPaused:state.isPaused,isCampActive:state.isBreakActive,
+            accumulatedFocusSeconds:Math.max(0,state.elapsedFocusSeconds),
+            accumulatedBreakSeconds:Math.max(0,state.elapsedBreakSeconds),
+            anchorTimestamp:now,breakAnchorTimestamp:now,
+            elapsedSeconds:Math.max(0,state.elapsedFocusSeconds),
+            breakSeconds:Math.max(0,state.elapsedBreakSeconds),
+            breakCount:nextBreakCount,
+          };
+          try {
+            const raw=localStorage.getItem('fokus_active_session_running');
+            if (raw) {
+              const cached=JSON.parse(raw);
+              if(Number(cached?.startTime)===key)
+                localStorage.setItem('fokus_active_session_running',JSON.stringify({
+                  ...cached,...patch,elapsedCountUp:patch.elapsedSeconds,updatedAt:now,
+                }));
+            }
+          } catch (error) {console.warn('Mini native state cache update skipped:',error);}
+          return {...prev,...patch};
+        });
+      } catch (error) {console.warn('Mini native timer reconcile unavailable:',error);}
+      finally {inFlight=false;}
+    };
+    void refresh();
+    const onVisible=()=>{if(!document.hidden)void refresh();};
+    const poll=window.setInterval(()=>{void refresh();},1000);
+    document.addEventListener('visibilitychange',onVisible);
+    window.addEventListener('pageshow',onVisible);
+    return ()=>{
+      disposed=true;
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange',onVisible);
+      window.removeEventListener('pageshow',onVisible);
+    };
+  }, [localMinimizedSession?.startedAt, isSessionActive]);
+
 
   // Tablet & Phone authentication persistence: never flash or dump user to landing screen
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => {
