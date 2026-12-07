@@ -35,6 +35,24 @@ test('private session/task IDs and UID ownership cannot be forged',async()=>{
   await assertFails(getDoc(doc(bob,'users','alice','tasks','t4')));
 });
 
+test('once deleted, offline clients cannot resurrect a focus session or task',async()=>{
+  for(const [kind,id] of [['sessions','deleted-session'],['tasks','deleted-task']]){
+    const ref=doc(alice,'users','alice',kind,id);
+    await assertSucceeds(setDoc(ref,{
+      id,userId:'alice',deleted:false,updatedAt:100,
+    }));
+    await assertSucceeds(setDoc(ref,{
+      id,userId:'alice',deleted:true,updatedAt:200,
+    }));
+    await assertFails(setDoc(ref,{
+      id,userId:'alice',deleted:false,updatedAt:300,
+    }));
+    await assertSucceeds(setDoc(ref,{
+      id,userId:'alice',deleted:true,updatedAt:301,
+    }));
+  }
+});
+
 test('private backup manifest checks authenticated UID and schema',async()=>{
   await assertSucceeds(setDoc(doc(alice,'users','alice','backups','latest_v2'),{
     uid:'alice',version:2,kind:'indexed-subcollections',
