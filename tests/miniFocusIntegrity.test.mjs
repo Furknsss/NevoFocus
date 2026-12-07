@@ -44,3 +44,11 @@ test('mini pause while on break never charges paused interval',()=>{
  assert.equal(readFocusClock(s,142000).focusSeconds,10);
  assert.equal(readFocusClock(s,142000).breakSeconds,12);
 });
+
+test('mini focus reconciles notification changes on return without per-tick jitter',()=>{
+ assert.match(app,/state\.sessionKey !== String\(key\)/);
+ assert.match(app,/const controlsChanged = prev\.isPaused !== state\.isPaused/);
+ assert.match(app,/Math\.abs\(expected\.breakSeconds-state\.elapsedBreakSeconds\)>1\.25/);
+ assert.match(app,/document\.addEventListener\('visibilitychange',onVisible\)/);
+ assert.match(app,/setLocalMinimizedSession\(prev => \{/);
+});
