@@ -858,6 +858,8 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       plannedMinutes,
       completedSeconds: actualCompletedSeconds,
       breakSeconds: Math.max(0, Math.floor(finalBreakSecs)),
+      breakCount: breakCountRef.current,
+      updatedAt: Date.now(),
       completed: isCompletedNaturally,
       timestamp: Date.now(),
       dateString: getLocalDateString(startD),
