@@ -722,9 +722,12 @@ export default function App() {
     todayTotalMinutes: todayMinutes,
   }), [profile, realStreak, realTotalHours, todayMinutes]);
 
-  // Automatic cloud backup: debounce local edits (including tasks, sessions
-  // and profile settings), retry on reconnect/return to the tab, and verify
-  // the remote reconciliation every 3 minutes. Never run for guest mode.
+  // Automatic cloud backup: fast on edits and reconnect, but do not reread
+  // thousands of Firestore documents every 3 minutes when NOTHING changed.
+  // A failed sync is always retried. A clean account is reverified periodically.
+  const lastVerifiedSyncRef = useRef<{uid: string; fingerprint: string; at: number}>({
+    uid: '', fingerprint: '', at: 0,
+  });
   useEffect(() => {
     const uid = currentUser?.uid;
     if (!uid || isAuthChecking || !accountCacheIsBound(uid)) return;
@@ -733,12 +736,26 @@ export default function App() {
     const attempt = async () => {
       if (cancelled || running || !navigator.onLine ||
         auth.currentUser?.uid !== uid || !accountCacheIsBound(uid)) return;
+      const localSessions = getStoredSessions();
+      const localTasks = getStoredTasks();
+      const localProfile = getStoredProfile();
+      const fingerprint = JSON.stringify({sessions:localSessions, tasks:localTasks, profile:localProfile});
+      const previous = lastVerifiedSyncRef.current;
+      if (previous.uid === uid && previous.fingerprint === fingerprint &&
+          Date.now() - previous.at < 20 * 60 * 1000) return;
       running = true;
       try {
         const result = await syncAllToFirestore(
-          auth.currentUser, getStoredSessions(), getStoredTasks(), getStoredProfile()
+          auth.currentUser, localSessions, localTasks, localProfile
         );
-        if (!result.success && !cancelled) {
+        if (result.success && !cancelled && auth.currentUser?.uid === uid) {
+          lastVerifiedSyncRef.current = {
+            uid, at: Date.now(),
+            fingerprint: JSON.stringify({
+              sessions: getStoredSessions(), tasks: getStoredTasks(), profile: getStoredProfile()
+            }),
+          };
+        } else if (!result.success && !cancelled) {
           console.warn('Automatic Firebase backup will retry:', result.message);
         }
       } catch (error) {
@@ -749,10 +766,10 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState === 'visible') void attempt();
     };
-    // A newly logged-in account has already been server-restored before
-    // uploading. During the first login, short debounce absorbs auth updates.
-    const debounce = window.setTimeout(() => { void attempt(); }, 8000);
-    const retry = window.setInterval(() => { void attempt(); }, 3 * 60 * 1000);
+    const debounce = window.setTimeout(() => { void attempt(); }, 6000);
+    // Check for unsaved edits every 2 min; clean accounts only hit Firebase
+    // every 20 min. Reconnect and visibility events still try immediately.
+    const retry = window.setInterval(() => { void attempt(); }, 2 * 60 * 1000);
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
