@@ -38,14 +38,7 @@ import { auth, db, safeSetDoc, parseNumericField } from '../firebase';
 import { doc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import {
   getLocalDateString,
-  getCurrentWeekKey,
-  getCurrentMonthKey,
-  calculateTodayMinutes,
-  calculateWeeklyMinutes,
-  calculateMonthlyStatsSummary,
-  calculateTotalFocusHours,
 } from '../utils/stats';
-import { saveSession, getStoredSessions } from '../utils/storage';
 import {
   backgroundFocus,
   getDeviceId,
@@ -361,13 +354,9 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
           ? 'Serbest Çalışma'
           : subject.name;
 
-        const storedSessions = getStoredSessions();
-        const baseToday = calculateTodayMinutes(storedSessions);
-        const baseWeekly = calculateWeeklyMinutes(storedSessions);
-        const monthlySummary = calculateMonthlyStatsSummary(storedSessions);
-        const baseTotalMins = Math.round(calculateTotalFocusHours(storedSessions) * 60);
-        const liveExtraMins = Math.floor(currentFocusSecs / 60);
-
+        // Never turn a LIVE running counter into completed/committed stats.
+        // Completed study totals are written only by syncAllToFirestore after
+        // the final FocusSession exists on the Firebase server.
         safeSetDoc(
           doc(db, 'users', userId),
           {
@@ -375,25 +364,13 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
             currentSubject: liveSubjectLabel,
             currentMode: mode,
             currentSeconds: currentFocusSecs,
-            todayDateString: getLocalDateString(new Date()),
-            weekDateString: getCurrentWeekKey(new Date()),
-            monthDateString: getCurrentMonthKey(new Date()),
-            baseTodayMinutes: baseToday,
-            todayTotalMinutes: baseToday + liveExtraMins,
-            baseWeeklyMinutes: baseWeekly,
-            weeklyTotalMinutes: baseWeekly + liveExtraMins,
-            baseMonthlyMinutes: monthlySummary.monthlyMinutes,
-            monthlyTotalMinutes: monthlySummary.monthlyMinutes + liveExtraMins,
-            monthlySessionsCount: monthlySummary.monthlySessionsCount,
-            monthlyActiveDays: Math.max(1, monthlySummary.monthlyActiveDays),
-            favoriteSubject: monthlySummary.favoriteSubject || liveSubjectLabel,
-            totalFocusMinutes: baseTotalMins + liveExtraMins,
+            currentBreakSeconds: currentBreakSecs,
+            activeFocusStartedAt: startTimeRef.current,
             isOnline: true,
             lastActiveAt: now,
-            updatedAt: now,
           },
           { merge: true }
-        ).catch(() => {});
+        ).catch(error => console.warn('[NevoFocus] live presence update queued for reconnect:', error));
       }
     },
     [
