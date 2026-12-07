@@ -44,3 +44,11 @@ test('Firestore rules do not permit reviving deleted sessions or tasks',()=>{
  assert.match(rules,/match \/sessions\/\{sessionId\}/);
  assert.match(rules,/match \/tasks\/\{taskId\}/);
 });
+
+test('auto cloud backup is immediate for changes but does not exhaust Firestore read quota while idle',()=>{
+ assert.match(app,/previous\.fingerprint === fingerprint/);
+ assert.match(app,/Date\.now\(\) - previous\.at < 20 \* 60 \* 1000/);
+ assert.match(app,/lastVerifiedSyncRef\.current =/);
+ assert.match(app,/window\.addEventListener\('online', onOnline\)/);
+ assert.match(app,/const retry = window\.setInterval/);
+});
