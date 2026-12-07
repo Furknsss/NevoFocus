@@ -114,6 +114,7 @@ export default function App() {
   const [cloudActiveSession, setCloudActiveSession] = useState<ActiveFocusData | null>(null);
   const finishingMiniSessionRef = useRef<string | null>(null);
   const [localMinimizedSession, setLocalMinimizedSession] = useState<ActiveFocusData | null>(null);
+  const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
   // Reconcile Android foreground-service controls even when the immersive
   // screen is minimized. The notification's Pause/Mola button may be pressed
   // while the browser/WebView is asleep; the mini pill must not lag or drift.
@@ -243,7 +244,6 @@ export default function App() {
   const [selectedTreeSpecies, setSelectedTreeSpecies] = useState<string>('Meşe Ağacı');
 
   // Active focus session state
-  const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
 
   // Modals state
   const [isAudioModalOpen, setIsAudioModalOpen] = useState<boolean>(false);
