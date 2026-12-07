@@ -59,8 +59,8 @@ test('only real native changes are reconciled, not every 650ms request', () => {
   assert.match(src, /const clockDrifted =/);
   assert.match(src, /if \(!controlsChanged && !clockDrifted\) return;/);
   assert.match(src, /Math\.abs\(localFocus - state\.elapsedFocusSeconds\) > 1\.25/);
-  assert.match(src, /Math\.max\(0, \(Date\.now\(\) - anchorTimestampRef\.current\) \/ 1000\)/);
-  assert.match(src, /elapsedPreciseSecondsAtTransition/);
+  assert.match(src, /readFocusClock\(clockState\(\), Date\.now\(\)\)/);
+  assert.match(src, /transitionFocusClock\(clockState\(\), action, Date\.now\(\)\)/);
   assert.match(src, /Math\.ceil\(displayRawSecs\)/);
 });
 

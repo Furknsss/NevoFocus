@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, startTransition } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, startTransition } from 'react';
 import {
   FocusModeType,
   FocusSession,
@@ -97,6 +97,7 @@ import { isNativeFocusAvailable, nativeFocus } from './services/nativeFocus';
 import { isAndroidNativeAuth, signOutNativeGoogle } from './services/nativeGoogleAuth';
 import { bindAccountCache, parkAccountCache, accountCacheIsBound } from './services/accountCache';
 import { mergeSyncedRecords, collectDeletedIds } from './services/syncIntegrity';
+import { readFocusClock, transitionFocusClock, type FocusClockState } from './utils/focusClock';
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<'focus' | 'tasks' | 'stats' | 'rooms' | 'students'>('focus');
@@ -111,7 +112,78 @@ export default function App() {
 
   // Cloud active focus sync across devices (e.g. tablet <-> phone)
   const [cloudActiveSession, setCloudActiveSession] = useState<ActiveFocusData | null>(null);
+  const finishingMiniSessionRef = useRef<string | null>(null);
   const [localMinimizedSession, setLocalMinimizedSession] = useState<ActiveFocusData | null>(null);
+  const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
+  // Reconcile Android foreground-service controls even when the immersive
+  // screen is minimized. The notification's Pause/Mola button may be pressed
+  // while the browser/WebView is asleep; the mini pill must not lag or drift.
+  useEffect(() => {
+    const key = localMinimizedSession?.startedAt;
+    if (!key || isSessionActive) return;
+    let disposed = false;
+    let inFlight = false;
+    const refresh = async () => {
+      if (disposed || inFlight || !isNativeFocusAvailable || document.hidden) return;
+      inFlight = true;
+      try {
+        const state = await nativeFocus.getState();
+        if (disposed || !state.active || state.sessionKey !== String(key)) return;
+        const now = Date.now();
+        setLocalMinimizedSession(prev => {
+          if (!prev || prev.startedAt !== key) return prev;
+          const expected = readFocusClock({
+            focusSeconds:prev.accumulatedFocusSeconds ?? prev.elapsedSeconds ?? 0,
+            breakSeconds:prev.accumulatedBreakSeconds ?? prev.breakSeconds ?? 0,
+            focusAnchorMs:prev.anchorTimestamp ?? now,
+            breakAnchorMs:prev.breakAnchorTimestamp ?? now,
+            paused:prev.isPaused, onBreak:Boolean(prev.isCampActive),
+            breakCount:prev.breakCount ?? 0,
+          },now);
+          const controlsChanged = prev.isPaused !== state.isPaused
+            || Boolean(prev.isCampActive) !== state.isBreakActive;
+          const drifted = Math.abs(expected.focusSeconds-state.elapsedFocusSeconds)>1.25
+            || Math.abs(expected.breakSeconds-state.elapsedBreakSeconds)>1.25;
+          if (!controlsChanged && !drifted) return prev;
+          const nextBreakCount=(prev.breakCount ?? 0)
+            + (controlsChanged && !prev.isCampActive && state.isBreakActive ? 1 : 0);
+          const patch={
+            isPaused:state.isPaused,isCampActive:state.isBreakActive,
+            accumulatedFocusSeconds:Math.max(0,state.elapsedFocusSeconds),
+            accumulatedBreakSeconds:Math.max(0,state.elapsedBreakSeconds),
+            anchorTimestamp:now,breakAnchorTimestamp:now,
+            elapsedSeconds:Math.max(0,state.elapsedFocusSeconds),
+            breakSeconds:Math.max(0,state.elapsedBreakSeconds),
+            breakCount:nextBreakCount,
+          };
+          try {
+            const raw=localStorage.getItem('fokus_active_session_running');
+            if (raw) {
+              const cached=JSON.parse(raw);
+              if(Number(cached?.startTime)===key)
+                localStorage.setItem('fokus_active_session_running',JSON.stringify({
+                  ...cached,...patch,elapsedCountUp:patch.elapsedSeconds,updatedAt:now,
+                }));
+            }
+          } catch (error) {console.warn('Mini native state cache update skipped:',error);}
+          return {...prev,...patch};
+        });
+      } catch (error) {console.warn('Mini native timer reconcile unavailable:',error);}
+      finally {inFlight=false;}
+    };
+    void refresh();
+    const onVisible=()=>{if(!document.hidden)void refresh();};
+    const poll=window.setInterval(()=>{void refresh();},1000);
+    document.addEventListener('visibilitychange',onVisible);
+    window.addEventListener('pageshow',onVisible);
+    return ()=>{
+      disposed=true;
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange',onVisible);
+      window.removeEventListener('pageshow',onVisible);
+    };
+  }, [localMinimizedSession?.startedAt, isSessionActive]);
+
 
   // Tablet & Phone authentication persistence: never flash or dump user to landing screen
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => {
@@ -172,7 +244,6 @@ export default function App() {
   const [selectedTreeSpecies, setSelectedTreeSpecies] = useState<string>('Meşe Ağacı');
 
   // Active focus session state
-  const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
 
   // Modals state
   const [isAudioModalOpen, setIsAudioModalOpen] = useState<boolean>(false);
@@ -520,8 +591,12 @@ export default function App() {
         const sessionsCol = collection(db, 'users', user.uid, 'sessions');
         const unsubSessions = onSnapshot(
           sessionsCol,
+          { includeMetadataChanges: true },
           (snapshot) => {
             if (!alive || myEpoch !== authEpoch || auth.currentUser?.uid !== user.uid) return;
+            // Cache snapshots may contain older device history, and pending
+            // local writes are NOT verified cloud copies. Wait for server.
+            if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
             const cloud: (FocusSession & {deleted?: boolean;updatedAt?:number})[] = [];
             snapshot.forEach(d => {
               const data = {...d.data(), id:d.id} as FocusSession & {deleted?:boolean;updatedAt?:number};
@@ -543,8 +618,10 @@ export default function App() {
         const tasksCol = collection(db, 'users', user.uid, 'tasks');
         const unsubTasks = onSnapshot(
           tasksCol,
+          { includeMetadataChanges: true },
           (snapshot) => {
             if (!alive || myEpoch !== authEpoch || auth.currentUser?.uid !== user.uid) return;
+            if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
             const cloud: (FocusTask & {deleted?:boolean;updatedAt?:number})[] = [];
             snapshot.forEach(d => {
               const data = {...d.data(), id:d.id} as FocusTask & {deleted?:boolean;updatedAt?:number};
@@ -647,6 +724,7 @@ export default function App() {
                   isPaused,
                   isCampActive,
                   breakSeconds: parseNumericField(data.breakSeconds, 0),
+                  breakCount: parseNumericField(data.breakCount, 0),
                   timerType: data.timerType === 'stopwatch' ? 'stopwatch' : 'countdown',
                   selectedTreeSpecies: data.selectedTreeSpecies,
                   originAirport: data.originAirport,
@@ -716,9 +794,12 @@ export default function App() {
     todayTotalMinutes: todayMinutes,
   }), [profile, realStreak, realTotalHours, todayMinutes]);
 
-  // Automatic cloud backup: debounce local edits (including tasks, sessions
-  // and profile settings), retry on reconnect/return to the tab, and verify
-  // the remote reconciliation every 3 minutes. Never run for guest mode.
+  // Automatic cloud backup: fast on edits and reconnect, but do not reread
+  // thousands of Firestore documents every 3 minutes when NOTHING changed.
+  // A failed sync is always retried. A clean account is reverified periodically.
+  const lastVerifiedSyncRef = useRef<{uid: string; fingerprint: string; at: number}>({
+    uid: '', fingerprint: '', at: 0,
+  });
   useEffect(() => {
     const uid = currentUser?.uid;
     if (!uid || isAuthChecking || !accountCacheIsBound(uid)) return;
@@ -727,12 +808,26 @@ export default function App() {
     const attempt = async () => {
       if (cancelled || running || !navigator.onLine ||
         auth.currentUser?.uid !== uid || !accountCacheIsBound(uid)) return;
+      const localSessions = getStoredSessions();
+      const localTasks = getStoredTasks();
+      const localProfile = getStoredProfile();
+      const fingerprint = JSON.stringify({sessions:localSessions, tasks:localTasks, profile:localProfile});
+      const previous = lastVerifiedSyncRef.current;
+      if (previous.uid === uid && previous.fingerprint === fingerprint &&
+          Date.now() - previous.at < 20 * 60 * 1000) return;
       running = true;
       try {
         const result = await syncAllToFirestore(
-          auth.currentUser, getStoredSessions(), getStoredTasks(), getStoredProfile()
+          auth.currentUser, localSessions, localTasks, localProfile
         );
-        if (!result.success && !cancelled) {
+        if (result.success && !cancelled && auth.currentUser?.uid === uid) {
+          lastVerifiedSyncRef.current = {
+            uid, at: Date.now(),
+            fingerprint: JSON.stringify({
+              sessions: getStoredSessions(), tasks: getStoredTasks(), profile: getStoredProfile()
+            }),
+          };
+        } else if (!result.success && !cancelled) {
           console.warn('Automatic Firebase backup will retry:', result.message);
         }
       } catch (error) {
@@ -743,10 +838,10 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState === 'visible') void attempt();
     };
-    // A newly logged-in account has already been server-restored before
-    // uploading. During the first login, short debounce absorbs auth updates.
-    const debounce = window.setTimeout(() => { void attempt(); }, 8000);
-    const retry = window.setInterval(() => { void attempt(); }, 3 * 60 * 1000);
+    const debounce = window.setTimeout(() => { void attempt(); }, 6000);
+    // Check for unsaved edits every 2 min; clean accounts only hit Firebase
+    // every 20 min. Reconnect and visibility events still try immediately.
+    const retry = window.setInterval(() => { void attempt(); }, 2 * 60 * 1000);
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -804,13 +899,13 @@ export default function App() {
 
   // Sync user status & study hours to Firestore for real community & room visibility
   const updateCloudStatus = useCallback(async (status: 'studying' | 'idle' | 'break', subjectName?: string, isOnlineOverride = true) => {
-    const effectiveUid = currentUser?.uid || auth.currentUser?.uid || (typeof window !== 'undefined' ? (localStorage.getItem('fokus_user_uid') || profile.userId) : profile.userId);
+    const effectiveUid = resolveSyncIdentity(currentUser || auth.currentUser, profile).uid;
     if (!effectiveUid) return;
     try {
       const liveInfo = getLiveRunningTelemetry();
       const resolvedStatus = status === 'idle' && !liveInfo.isRunning ? 'idle' : (liveInfo.isRunning ? liveInfo.status : status);
       const resolvedSecs = resolvedStatus === 'idle' ? 0 : liveInfo.currentSeconds;
-      const liveExtraMins = resolvedStatus === 'idle' ? 0 : Math.floor(resolvedSecs / 60);
+
       const todayStr = getLocalDateString(new Date());
       let savedRoomId = '';
       try {
@@ -835,11 +930,9 @@ export default function App() {
           currentMode: liveInfo.currentMode || currentActiveMode || 'forest',
           currentSeconds: resolvedSecs,
           todayDateString: todayStr,
-          baseTodayMinutes: todayMinutes,
-          todayTotalMinutes: todayMinutes + liveExtraMins,
-          totalFocusMinutes: Math.round(realTotalHours * 60) + liveExtraMins,
-          totalFocusHours: realTotalHours,
-          streakDays: realStreak,
+          // Presence is not an achievement. Never overwrite completed
+          // study statistics with uncommitted live minutes every 20 seconds.
+          activeFocusSeconds: resolvedSecs,
           activeRoomId: savedRoomId,
           isOnline: isOnlineOverride,
           lastActiveAt: Date.now(),
@@ -853,7 +946,7 @@ export default function App() {
 
   // Continuous 20-second presence & study-hours heartbeat + offline detection on tab close
   useEffect(() => {
-    const effectiveUid = currentUser?.uid || auth.currentUser?.uid || (typeof window !== 'undefined' ? (localStorage.getItem('fokus_user_uid') || profile.userId) : profile.userId);
+    const effectiveUid = resolveSyncIdentity(currentUser || auth.currentUser, profile).uid;
     if (!effectiveUid) return;
 
     const sendHeartbeat = () => {
@@ -1008,7 +1101,7 @@ export default function App() {
       try {
         const sessionDocRef = doc(db, 'users', effectiveUid, 'sessions', finalSession.id);
         await safeSetDoc(sessionDocRef, {
-          ...finalSession,
+          ...updated.find(s => s.id === finalSession.id),
           note: finalSession.note || '',
           taskId: finalSession.taskId || null,
           userId: effectiveUid,
@@ -1049,7 +1142,7 @@ export default function App() {
     }
 
     const effectiveUser = currentUser || auth.currentUser;
-    const effectiveUid = effectiveUser?.uid || (typeof window !== 'undefined' ? (localStorage.getItem('fokus_user_uid') || profile.userId) : profile.userId);
+    const effectiveUid = resolveSyncIdentity(effectiveUser, profile).uid;
     if (effectiveUid) {
       try {
         const activeRef = doc(db, 'users', effectiveUid, 'active_focus', 'current');
@@ -1119,7 +1212,7 @@ export default function App() {
   const handleAddTask = async (taskData: Omit<FocusTask, 'id' | 'createdAt'>) => {
     const newTask: FocusTask = {
       ...taskData,
-      id: `task-${Date.now()}`,
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
       createdAt: Date.now(),
       userId: currentUser?.uid,
     };
@@ -1129,7 +1222,7 @@ export default function App() {
     if (currentUser) {
       try {
         const taskDocRef = doc(db, 'users', currentUser.uid, 'tasks', newTask.id);
-        await safeSetDoc(taskDocRef, { ...newTask, deleted: false });
+        await safeSetDoc(taskDocRef, { ...updated.find(t => t.id === newTask.id), userId: currentUser.uid, deleted: false });
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `users/${currentUser.uid}/tasks/${newTask.id}`);
       }
@@ -1148,8 +1241,11 @@ export default function App() {
         await safeSetDoc(
           taskDocRef,
           {
-            isCompleted: changed.isCompleted,
-            updatedAt: Date.now(),
+            ...changed,
+            id: taskId,
+            userId: currentUser.uid,
+            deleted: false,
+            updatedAt: (changed as FocusTask & {updatedAt?:number}).updatedAt || Date.now(),
           },
           { merge: true }
         );
@@ -1166,7 +1262,7 @@ export default function App() {
       const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
       const manualSession: FocusSession = {
-        id: `manual-task-${Date.now()}`,
+        id: `manual-task-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
         userId: currentUser?.uid,
         mode: 'forest',
         subjectId: `subj-${changed.subjectName}`,
@@ -1195,7 +1291,7 @@ export default function App() {
       if (currentUser) {
         try {
           const sessionDocRef = doc(db, 'users', currentUser.uid, 'sessions', manualSession.id);
-          await safeSetDoc(sessionDocRef, manualSession);
+          await safeSetDoc(sessionDocRef, { ...updatedSessions.find(s => s.id === manualSession.id), userId: currentUser.uid, deleted: false });
 
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, `users/${currentUser.uid}/sessions/${manualSession.id}`);
@@ -1514,6 +1610,7 @@ export default function App() {
               let accBreak = 0;
               let isPausedVal = false;
               let isCampVal = false;
+              let breakCount = 0;
               let startTs = Date.now();
               try {
                 const raw = localStorage.getItem('fokus_active_session_running');
@@ -1528,6 +1625,7 @@ export default function App() {
                   accBreak = parsed?.accumulatedBreakSeconds ?? parsed?.breakSeconds ?? 0;
                   isPausedVal = Boolean(parsed?.isPaused);
                   isCampVal = Boolean(parsed?.isCampActive);
+                  breakCount = Number(parsed?.breakCount) || 0;
                   startTs = parsed?.startTime || Date.now() - elapsed * 1000;
                 }
               } catch {}
@@ -1544,6 +1642,7 @@ export default function App() {
                 accumulatedBreakSeconds: accBreak,
                 isPaused: isPausedVal,
                 isCampActive: isCampVal,
+                breakCount,
                 timerType: timerType,
                 selectedTaskId: selectedTask?.id,
                 selectedTaskTitle: selectedTask?.title,
@@ -1796,198 +1895,203 @@ export default function App() {
             const target = localMinimizedSession || cloudActiveSession;
             if (!target) return;
             const now = Date.now();
-            const nextCamp = !target.isCampActive;
-            let nextAccFocus = target.accumulatedFocusSeconds ?? target.elapsedSeconds ?? 0;
-            let nextAnchor: number | null = target.anchorTimestamp ?? null;
-            let nextAccBreak = target.accumulatedBreakSeconds ?? target.breakSeconds ?? 0;
-            let nextBreakAnchor: number | null = target.breakAnchorTimestamp ?? null;
-
-            if (nextCamp) {
-              if (!target.isPaused && target.anchorTimestamp) {
-                nextAccFocus += Math.max(0, Math.floor((now - target.anchorTimestamp) / 1000));
-              }
-              nextBreakAnchor = now;
-              nextAnchor = now;
-            } else {
-              if (!target.isPaused && target.breakAnchorTimestamp) {
-                nextAccBreak += Math.max(0, Math.floor((now - target.breakAnchorTimestamp) / 1000));
-              }
-              nextAnchor = now;
-              nextBreakAnchor = now;
-            }
-
-            const patch = {
-              isCampActive: nextCamp,
-              accumulatedFocusSeconds: nextAccFocus,
-              anchorTimestamp: nextAnchor,
-              accumulatedBreakSeconds: nextAccBreak,
-              breakAnchorTimestamp: nextBreakAnchor,
-              elapsedSeconds: nextAccFocus,
-              breakSeconds: nextAccBreak,
+            const state: FocusClockState = {
+              focusSeconds: target.accumulatedFocusSeconds ?? target.elapsedSeconds ?? 0,
+              breakSeconds: target.accumulatedBreakSeconds ?? target.breakSeconds ?? 0,
+              focusAnchorMs: target.anchorTimestamp ?? now,
+              breakAnchorMs: target.breakAnchorTimestamp ?? now,
+              paused: target.isPaused,
+              onBreak: Boolean(target.isCampActive),
+              breakCount: target.breakCount ?? 0,
             };
-
+            const next = transitionFocusClock(state, 'toggleBreak', now);
+            const patch = {
+              isPaused: next.paused,
+              isCampActive: next.onBreak,
+              accumulatedFocusSeconds: next.focusSeconds,
+              accumulatedBreakSeconds: next.breakSeconds,
+              anchorTimestamp: next.focusAnchorMs,
+              breakAnchorTimestamp: next.breakAnchorMs,
+              elapsedSeconds: next.focusSeconds,
+              breakSeconds: next.breakSeconds,
+              breakCount: next.breakCount,
+            };
             if (localMinimizedSession) {
-              setLocalMinimizedSession((prev) => (prev ? { ...prev, ...patch } : null));
+              setLocalMinimizedSession(prev => prev ? {...prev,...patch} : null);
             }
             if (cloudActiveSession) {
-              setCloudActiveSession((prev) => (prev ? { ...prev, ...patch } : null));
+              setCloudActiveSession(prev => prev ? {...prev,...patch} : null);
             }
             try {
               const raw = localStorage.getItem('fokus_active_session_running');
               if (raw) {
-                const parsed = JSON.parse(raw);
-                localStorage.setItem(
-                  'fokus_active_session_running',
-                  JSON.stringify({
-                    ...parsed,
-                    ...patch,
-                    elapsedCountUp: nextAccFocus,
-                    updatedAt: now,
-                  })
-                );
+                const current = JSON.parse(raw);
+                localStorage.setItem('fokus_active_session_running', JSON.stringify({
+                  ...current, ...patch, elapsedCountUp: next.focusSeconds, updatedAt: now,
+                }));
               }
-            } catch {}
-            if (currentUser) {
+            } catch (err) { console.warn('Mini break cache unavailable:',err); }
+            if (isNativeFocusAvailable) {
+              try { await nativeFocus.sync({
+                sessionKey:String(target.startedAt),isPaused:next.paused,
+                isBreakActive:next.onBreak,elapsedFocusSeconds:next.focusSeconds,
+                elapsedBreakSeconds:next.breakSeconds,timerType:target.timerType,
+                plannedMinutes:target.plannedMinutes,
+              }); } catch (err) {console.warn('Mini native break sync unavailable:',err);}
+            }
+            const uid = resolveSyncIdentity(currentUser || auth.currentUser, profile).uid;
+            if (uid) {
               try {
-                await updateDoc(doc(db, 'users', currentUser.uid, 'active_focus', 'current'), {
-                  ...patch,
-                  lastUpdatedByDeviceId: getDeviceId(),
-                  updatedAt: now,
-                });
-              } catch {}
+                await safeSetDoc(doc(db,'users',uid,'active_focus','current'),{
+                  ...patch,startedAt:target.startedAt,
+                  lastUpdatedByDeviceId:getDeviceId(),updatedAt:now,
+                },{merge:true});
+              } catch (err) {console.warn('Mini break cloud retry later:',err);}
             }
           }}
           onTogglePause={async () => {
             const target = localMinimizedSession || cloudActiveSession;
             if (!target) return;
             const now = Date.now();
-            const nextPaused = !target.isPaused;
-            let nextAccFocus = target.accumulatedFocusSeconds ?? target.elapsedSeconds ?? 0;
-            let nextAnchor: number | null = target.anchorTimestamp ?? null;
-
-            if (nextPaused) {
-              if (target.anchorTimestamp) {
-                nextAccFocus += Math.max(0, Math.floor((now - target.anchorTimestamp) / 1000));
-              }
-              nextAnchor = null;
-            } else {
-              nextAnchor = now;
-            }
-
-            if (localMinimizedSession) {
-              setLocalMinimizedSession((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      isPaused: nextPaused,
-                      accumulatedFocusSeconds: nextAccFocus,
-                      anchorTimestamp: nextAnchor,
-                      elapsedSeconds: nextAccFocus,
-                    }
-                  : null
-              );
-            }
-            if (cloudActiveSession) {
-              setCloudActiveSession((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      isPaused: nextPaused,
-                      accumulatedFocusSeconds: nextAccFocus,
-                      anchorTimestamp: nextAnchor,
-                      elapsedSeconds: nextAccFocus,
-                    }
-                  : null
-              );
-            }
+            const state: FocusClockState = {
+              focusSeconds: target.accumulatedFocusSeconds ?? target.elapsedSeconds ?? 0,
+              breakSeconds: target.accumulatedBreakSeconds ?? target.breakSeconds ?? 0,
+              focusAnchorMs: target.anchorTimestamp ?? now,
+              breakAnchorMs: target.breakAnchorTimestamp ?? now,
+              paused: target.isPaused,
+              onBreak: Boolean(target.isCampActive),
+              breakCount: target.breakCount ?? 0,
+            };
+            const next = transitionFocusClock(state, 'togglePause', now);
+            const patch = {
+              isPaused:next.paused,
+              accumulatedFocusSeconds:next.focusSeconds,
+              accumulatedBreakSeconds:next.breakSeconds,
+              anchorTimestamp:next.focusAnchorMs,
+              breakAnchorTimestamp:next.breakAnchorMs,
+              elapsedSeconds:next.focusSeconds,
+              breakSeconds:next.breakSeconds,
+              breakCount:next.breakCount,
+            };
+            if (localMinimizedSession) setLocalMinimizedSession(prev=>prev?{...prev,...patch}:null);
+            if (cloudActiveSession) setCloudActiveSession(prev=>prev?{...prev,...patch}:null);
             try {
-              const raw = localStorage.getItem('fokus_active_session_running');
-              if (raw) {
-                const parsed = JSON.parse(raw);
-                localStorage.setItem(
-                  'fokus_active_session_running',
-                  JSON.stringify({
-                    ...parsed,
-                    isPaused: nextPaused,
-                    accumulatedFocusSeconds: nextAccFocus,
-                    anchorTimestamp: nextAnchor,
-                    elapsedSeconds: nextAccFocus,
-                    elapsedCountUp: nextAccFocus,
-                    updatedAt: now,
-                  })
-                );
+              const raw=localStorage.getItem('fokus_active_session_running');
+              if(raw){
+                const current=JSON.parse(raw);
+                localStorage.setItem('fokus_active_session_running',JSON.stringify({
+                  ...current,...patch,elapsedCountUp:next.focusSeconds,updatedAt:now,
+                }));
               }
-            } catch {}
-            if (currentUser) {
+            } catch (err) {console.warn('Mini pause cache unavailable:',err);}
+            if (isNativeFocusAvailable) {
+              try {await nativeFocus.sync({
+                sessionKey:String(target.startedAt),isPaused:next.paused,
+                isBreakActive:next.onBreak,elapsedFocusSeconds:next.focusSeconds,
+                elapsedBreakSeconds:next.breakSeconds,timerType:target.timerType,
+                plannedMinutes:target.plannedMinutes,
+              });}catch(err){console.warn('Mini native pause sync unavailable:',err);}
+            }
+            const uid=resolveSyncIdentity(currentUser || auth.currentUser,profile).uid;
+            if(uid){
               try {
-                await updateDoc(doc(db, 'users', currentUser.uid, 'active_focus', 'current'), {
-                  isPaused: nextPaused,
-                  accumulatedFocusSeconds: nextAccFocus,
-                  anchorTimestamp: nextAnchor,
-                  elapsedSeconds: nextAccFocus,
-                  lastUpdatedByDeviceId: getDeviceId(),
-                  updatedAt: now,
-                });
-              } catch {}
+                await safeSetDoc(doc(db,'users',uid,'active_focus','current'),{
+                  ...patch,startedAt:target.startedAt,lastUpdatedByDeviceId:getDeviceId(),
+                  updatedAt:now,
+                },{merge:true});
+              } catch(err) {console.warn('Mini pause cloud retry later:',err);}
             }
           }}
           onComplete={async () => {
             const activeSession = localMinimizedSession || cloudActiveSession;
             if (!activeSession) return;
-            markSessionTerminated(activeSession.startedAt);
+            const sessionKey=String(activeSession.startedAt);
+            if (finishingMiniSessionRef.current === sessionKey) return;
+            finishingMiniSessionRef.current=sessionKey;
             const nowMs = Date.now();
-            const liveElapsed =
-              !activeSession.isPaused && !activeSession.isCampActive && activeSession.anchorTimestamp
-                ? (activeSession.accumulatedFocusSeconds ?? 0) +
-                  Math.max(0, Math.floor((nowMs - activeSession.anchorTimestamp) / 1000))
-                : activeSession.accumulatedFocusSeconds ?? activeSession.elapsedSeconds ?? 0;
-            const completedSecs = Math.max(1, liveElapsed || 1);
-            const now = new Date();
-            const pad = (n: number) => String(n).padStart(2, '0');
-            const dateStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-            const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-            const finalSubjectName = activeSession.selectedTaskId
+            const clock: FocusClockState = {
+              focusSeconds:activeSession.accumulatedFocusSeconds ?? activeSession.elapsedSeconds ?? 0,
+              breakSeconds:activeSession.accumulatedBreakSeconds ?? activeSession.breakSeconds ?? 0,
+              focusAnchorMs:activeSession.anchorTimestamp ?? nowMs,
+              breakAnchorMs:activeSession.breakAnchorTimestamp ?? nowMs,
+              paused:activeSession.isPaused,
+              onBreak:Boolean(activeSession.isCampActive),
+              breakCount:activeSession.breakCount ?? 0,
+            };
+            let measured=readFocusClock(clock,nowMs);
+            // Android notification controls can change even while the page
+            // is suspended. Read native owner state BEFORE stopping service.
+            if(isNativeFocusAvailable){
+              try {
+                const state=await nativeFocus.getState();
+                if(state.active && state.sessionKey===sessionKey){
+                  measured={
+                    focusSeconds:Math.max(0,state.elapsedFocusSeconds),
+                    breakSeconds:Math.max(0,state.elapsedBreakSeconds),
+                  };
+                }
+              } catch(err) {console.warn('Mini final native read unavailable:',err);}
+            }
+            const focusSeconds=Math.max(0,Math.floor(
+              activeSession.timerType==='countdown'
+                ? Math.min(activeSession.plannedMinutes*60,measured.focusSeconds)
+                : measured.focusSeconds
+            ));
+            const breakSeconds=Math.max(0,Math.floor(measured.breakSeconds));
+            const now=new Date();
+            const started=new Date(activeSession.startedAt);
+            const pad=(n:number)=>String(n).padStart(2,'0');
+            const finalSubjectName=activeSession.selectedTaskId
               ? activeSession.subject?.name || 'Serbest Çalışma'
               : 'Serbest Çalışma';
-            const newSession: FocusSession = {
-              id: `sess-${Date.now()}`,
-              userId: currentUser?.uid || 'guest',
-              mode: activeSession.mode,
-              subjectId: activeSession.selectedTaskId ? activeSession.subject?.id || 'sub-serbest-calisma' : 'sub-serbest-calisma',
-              subjectName: finalSubjectName,
-              subjectColor: activeSession.selectedTaskId ? activeSession.subject?.color || '#6366f1' : '#6366f1',
-              plannedMinutes: activeSession.plannedMinutes || 45,
-              completedSeconds: completedSecs,
-              breakSeconds: activeSession.breakSeconds || 0,
-              completed: true,
-              dateString: dateStr,
-              startTimeString: timeStr,
-              endTimeString: timeStr,
-              timestamp: Date.now(),
-              note: activeSession.selectedTaskTitle || `${finalSubjectName} seansı`,
-              taskId: activeSession.selectedTaskId,
-              taskTitle: activeSession.selectedTaskTitle,
+            const newSession:FocusSession={
+              id:`sess-${Date.now()}-${Math.random().toString(36).slice(2,11)}`,
+              userId:currentUser?.uid,
+              mode:activeSession.mode,
+              subjectId:activeSession.selectedTaskId
+                ? activeSession.subject?.id || 'sub-serbest-calisma'
+                : 'sub-serbest-calisma',
+              subjectName:finalSubjectName,
+              subjectColor:activeSession.selectedTaskId
+                ? activeSession.subject?.color || '#6366f1' : '#6366f1',
+              plannedMinutes:activeSession.plannedMinutes || 45,
+              completedSeconds:focusSeconds,
+              breakSeconds,
+              breakCount:activeSession.breakCount ?? 0,
+              updatedAt:Date.now(),
+              completed:true,
+              dateString:getLocalDateString(started),
+              startTimeString:`${pad(started.getHours())}:${pad(started.getMinutes())}`,
+              endTimeString:`${pad(now.getHours())}:${pad(now.getMinutes())}`,
+              timestamp:Date.now(),
+              note:activeSession.selectedTaskTitle || `${finalSubjectName} seansı`,
+              taskId:activeSession.selectedTaskId,
+              taskTitle:activeSession.selectedTaskTitle,
             };
-            const updated = saveSession(newSession);
+            // Never lose the completed record while an awaited network
+            // operation is pending. Save first, then end the live service.
+            const updated=saveSession(newSession);
             setSessions(updated);
+            markSessionTerminated(activeSession.startedAt);
             soundEngine.playCompletionBell();
             backgroundFocus.stopAll();
-    if (isNativeFocusAvailable) void nativeFocus.stop();
-
-            const effectiveUid = currentUser?.uid || auth.currentUser?.uid || (typeof window !== 'undefined' ? localStorage.getItem('fokus_user_uid') : null);
-            if (effectiveUid) {
-              try {
-                const activeRef = doc(db, 'users', effectiveUid, 'active_focus', 'current');
-                safeSetDoc(activeRef, { isFinished: true, isActive: false, updatedAt: Date.now() }, { merge: true }).catch(() => {});
-                await deleteDoc(activeRef).catch(() => {});
-                if (currentUser) {
-                  await syncAllToFirestore(currentUser, updated, tasks, dynamicProfile);
-                }
-              } catch {}
+            if(isNativeFocusAvailable) void nativeFocus.stop();
+            const uid=resolveSyncIdentity(currentUser || auth.currentUser,profile).uid;
+            if(uid){
+              try{
+                const activeRef=doc(db,'users',uid,'active_focus','current');
+                void safeSetDoc(activeRef,{
+                  isFinished:true,isActive:false,startedAt:activeSession.startedAt,
+                  updatedAt:Date.now(),
+                },{merge:true}).catch(()=>{});
+                void syncAllToFirestore(
+                  auth.currentUser,updated,getStoredTasks(),getStoredProfile()
+                ).then(result => {
+                  if(!result.success)console.warn('Mini focus Firebase save queued for retry:',result.message);
+                }).catch(error => console.warn('Mini focus Firebase retry pending:',error));
+              }catch(err){console.warn('Mini focus Firebase sync pending:',err);}
             }
-            try {
-              localStorage.removeItem('fokus_active_session_running');
-            } catch {}
+            try{localStorage.removeItem('fokus_active_session_running');}catch{}
             setLocalMinimizedSession(null);
             setCloudActiveSession(null);
           }}
@@ -2049,7 +2153,7 @@ export default function App() {
             try {
               localStorage.removeItem('fokus_active_session_running');
             } catch {}
-            const effectiveUid = currentUser?.uid || auth.currentUser?.uid || (typeof window !== 'undefined' ? localStorage.getItem('fokus_user_uid') : null);
+            const effectiveUid = resolveSyncIdentity(currentUser || auth.currentUser, profile).uid;
             if (effectiveUid) {
               try {
                 const activeRef = doc(db, 'users', effectiveUid, 'active_focus', 'current');

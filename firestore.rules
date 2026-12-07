@@ -39,11 +39,23 @@ service cloud.firestore {
 
       match /sessions/{sessionId} {
         allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && validOwnerRecord(uid, sessionId);
+        allow create: if isOwner(uid) && validOwnerRecord(uid, sessionId);
+        // Once a record has been deleted, an old/offline client cannot
+        // resurrect it with deleted:false. Account deletion still uses
+        // explicit owner-authorized document deletes.
+        allow update: if isOwner(uid) && validOwnerRecord(uid, sessionId)
+          && (resource.data.get('deleted', false) != true ||
+              request.resource.data.get('deleted', false) == true);
       }
       match /tasks/{taskId} {
         allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && validOwnerRecord(uid, taskId);
+        allow create: if isOwner(uid) && validOwnerRecord(uid, taskId);
+        // Once a record has been deleted, an old/offline client cannot
+        // resurrect it with deleted:false. Account deletion still uses
+        // explicit owner-authorized document deletes.
+        allow update: if isOwner(uid) && validOwnerRecord(uid, taskId)
+          && (resource.data.get('deleted', false) != true ||
+              request.resource.data.get('deleted', false) == true);
       }
       match /active_focus/{docId} {
         allow read, write: if isOwner(uid);

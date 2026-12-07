@@ -27,7 +27,10 @@ import { stopExamAudio } from '../services/examExperience';
 import { enterImmersiveFocusDisplay } from '../services/displayPreferences';
 import { isNativeFocusAvailable, nativeFocus } from '../services/nativeFocus';
 import { isTwaFocusPage } from '../services/twaFocusBridge';
-import { elapsedPreciseSecondsAtTransition } from '../utils/focusTimerTransitions';
+import { readFocusClock, transitionFocusClock, type FocusClockState } from '../utils/focusClock';
+import { accountCacheIsBound } from '../services/accountCache';
+import { syncAllToFirestore } from '../services/syncService';
+import { saveSession, getStoredSessions, getStoredTasks, getStoredProfile } from '../utils/storage';
 import { SpotifyFocusWidget } from './visuals/SpotifyFocusWidget';
 import { NotificationPreviewModal } from './NotificationPreviewModal';
 import { soundEngine } from '../utils/audio';
@@ -37,14 +40,7 @@ import { auth, db, safeSetDoc, parseNumericField } from '../firebase';
 import { doc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import {
   getLocalDateString,
-  getCurrentWeekKey,
-  getCurrentMonthKey,
-  calculateTodayMinutes,
-  calculateWeeklyMinutes,
-  calculateMonthlyStatsSummary,
-  calculateTotalFocusHours,
 } from '../utils/stats';
-import { saveSession, getStoredSessions } from '../utils/storage';
 import {
   backgroundFocus,
   getDeviceId,
@@ -169,6 +165,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
   const [isPaused, setIsPaused] = useState<boolean>(() => Boolean(savedState?.isPaused));
   const [isCampActive, setIsCampActive] = useState<boolean>(() => Boolean(savedState?.isCampActive));
   const [breakCount, setBreakCount] = useState<number>(() => savedState?.breakCount || 0);
+  const breakCountRef = useRef<number>(savedState?.breakCount || 0);
   const [clockStyle, setClockStyle] = useState<'ipad' | 'flip'>(() => savedState?.clockStyle || 'ipad');
 
   const isPausedRef = useRef<boolean>(isPaused);
@@ -176,21 +173,24 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
   isPausedRef.current = isPaused;
   isCampActiveRef.current = isCampActive;
 
-  const computeCurrentFocusSeconds = useCallback(() => {
-    if (isPausedRef.current || isCampActiveRef.current) {
-      return accumulatedFocusSecondsRef.current;
-    }
-    const delta = Math.max(0, (Date.now() - anchorTimestampRef.current) / 1000);
-    return accumulatedFocusSecondsRef.current + delta;
-  }, []);
+  // Both counters use one shared snapshot; pausing cannot accidentally charge
+  // the same wall-clock interval to both study and break.
+  const clockState = useCallback((): FocusClockState => ({
+    focusSeconds: accumulatedFocusSecondsRef.current,
+    breakSeconds: accumulatedBreakSecondsRef.current,
+    focusAnchorMs: anchorTimestampRef.current,
+    breakAnchorMs: breakAnchorTimestampRef.current,
+    paused: isPausedRef.current,
+    onBreak: isCampActiveRef.current,
+    breakCount: breakCountRef.current,
+  }), []);
 
-  const computeCurrentBreakSeconds = useCallback(() => {
-    if (!isCampActiveRef.current || isPausedRef.current) {
-      return accumulatedBreakSecondsRef.current;
-    }
-    const delta = Math.max(0, (Date.now() - breakAnchorTimestampRef.current) / 1000);
-    return accumulatedBreakSecondsRef.current + delta;
-  }, []);
+  const computeCurrentFocusSeconds = useCallback(
+    () => readFocusClock(clockState(), Date.now()).focusSeconds, [clockState]
+  );
+  const computeCurrentBreakSeconds = useCallback(
+    () => readFocusClock(clockState(), Date.now()).breakSeconds, [clockState]
+  );
 
   const [elapsedCountUp, setElapsedCountUp] = useState<number>(() => Math.floor(computeCurrentFocusSeconds()));
   const [secondsRemaining, setSecondsRemaining] = useState<number>(() =>
@@ -218,6 +218,8 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
   const [showAbandonModal, setShowAbandonModal] = useState(false);
   const [showCompletionModal, setShowCompletionModal] = useState(false);
   const [completedSessionData, setCompletedSessionData] = useState<FocusSession | null>(null);
+  const [sessionSaveWarning, setSessionSaveWarning] = useState<string | null>(null);
+  const [cloudSaveState, setCloudSaveState] = useState<'idle' | 'saving' | 'verified' | 'pending' | 'local-only'>('idle');
   const isSessionEndedRef = useRef<boolean>(false);
 
   // Background Notification Preview Modal
@@ -259,12 +261,14 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     MOTIVATIONAL_QUOTES[Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length)]
   );
   const lastCloudSyncRef = useRef<number>(0);
+  const lastRemoteUpdatedAtRef = useRef<number>(0);
+  // Only the device that most recently interacted with the session may
+  // send live state updates. This prevents devices fighting over break/pause.
+  const liveOwnerDeviceRef = useRef<string>(myDeviceId);
 
   const getEffectiveUid = useCallback(() => {
-    return (
-      auth.currentUser?.uid ||
-      (typeof window !== 'undefined' ? localStorage.getItem('fokus_user_uid') : null)
-    );
+    const uid = auth.currentUser?.uid || '';
+    return uid && accountCacheIsBound(uid) ? uid : null;
   }, []);
 
   // Persist state immediately to localStorage and optionally force-sync to Firestore
@@ -306,7 +310,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
         elapsedCountUp: currentFocusSecs,
         secondsRemaining: currentRemSecs,
         breakSeconds: currentBreakSecs,
-        breakCount,
+        breakCount: breakCountRef.current,
         isCampActive: isCampActiveRef.current,
         isPaused: isPausedRef.current,
       };
@@ -318,7 +322,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       }
 
       const userId = getEffectiveUid();
-      if (userId && (forceCloudSync || now - lastCloudSyncRef.current > 4000)) {
+      if (userId && liveOwnerDeviceRef.current === myDeviceId && (forceCloudSync || now - lastCloudSyncRef.current > 4000)) {
         lastCloudSyncRef.current = now;
         const cloudPayload = {
           deviceId: myDeviceId,
@@ -336,7 +340,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
           isPaused: isPausedRef.current,
           isCampActive: isCampActiveRef.current,
           breakSeconds: currentBreakSecs,
-          breakCount,
+          breakCount: breakCountRef.current,
           timerType: currentTimerType,
           selectedTreeSpecies: selectedTreeSpecies || null,
           originAirport: originAirport || null,
@@ -354,13 +358,9 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
           ? 'Serbest Çalışma'
           : subject.name;
 
-        const storedSessions = getStoredSessions();
-        const baseToday = calculateTodayMinutes(storedSessions);
-        const baseWeekly = calculateWeeklyMinutes(storedSessions);
-        const monthlySummary = calculateMonthlyStatsSummary(storedSessions);
-        const baseTotalMins = Math.round(calculateTotalFocusHours(storedSessions) * 60);
-        const liveExtraMins = Math.floor(currentFocusSecs / 60);
-
+        // Never turn a LIVE running counter into completed/committed stats.
+        // Completed study totals are written only by syncAllToFirestore after
+        // the final FocusSession exists on the Firebase server.
         safeSetDoc(
           doc(db, 'users', userId),
           {
@@ -368,25 +368,13 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
             currentSubject: liveSubjectLabel,
             currentMode: mode,
             currentSeconds: currentFocusSecs,
-            todayDateString: getLocalDateString(new Date()),
-            weekDateString: getCurrentWeekKey(new Date()),
-            monthDateString: getCurrentMonthKey(new Date()),
-            baseTodayMinutes: baseToday,
-            todayTotalMinutes: baseToday + liveExtraMins,
-            baseWeeklyMinutes: baseWeekly,
-            weeklyTotalMinutes: baseWeekly + liveExtraMins,
-            baseMonthlyMinutes: monthlySummary.monthlyMinutes,
-            monthlyTotalMinutes: monthlySummary.monthlyMinutes + liveExtraMins,
-            monthlySessionsCount: monthlySummary.monthlySessionsCount,
-            monthlyActiveDays: Math.max(1, monthlySummary.monthlyActiveDays),
-            favoriteSubject: monthlySummary.favoriteSubject || liveSubjectLabel,
-            totalFocusMinutes: baseTotalMins + liveExtraMins,
+            currentBreakSeconds: currentBreakSecs,
+            activeFocusStartedAt: startTimeRef.current,
             isOnline: true,
             lastActiveAt: now,
-            updatedAt: now,
           },
           { merge: true }
-        ).catch(() => {});
+        ).catch(error => console.warn('[NevoFocus] live presence update queued for reconnect:', error));
       }
     },
     [
@@ -406,7 +394,6 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       selectedTaskId,
       selectedTaskTitle,
       selectedTreeSpecies,
-      breakCount,
       getEffectiveUid,
     ]
   );
@@ -465,10 +452,19 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
         accumulatedBreakSecondsRef.current = Math.max(0, state.elapsedBreakSeconds);
         anchorTimestampRef.current = now;
         breakAnchorTimestampRef.current = now;
+        if (controlsChanged && !isCampActiveRef.current && state.isBreakActive) {
+          breakCountRef.current += 1;
+          setBreakCount(breakCountRef.current);
+        }
         isPausedRef.current = state.isPaused;
         isCampActiveRef.current = state.isBreakActive;
         setIsPaused(state.isPaused);
         setIsCampActive(state.isBreakActive);
+        if (controlsChanged) {
+          // A notification button on THIS device becomes the session owner.
+          liveOwnerDeviceRef.current = myDeviceId;
+          lastCloudSyncRef.current = 0;
+        }
         const focus = computeCurrentFocusSeconds();
         setElapsedCountUp(Math.floor(focus));
         setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - focus)));
@@ -533,73 +529,38 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     };
   }, []);
 
-  // Pause / Resume with exact Wall-Clock Anchor updates
+  const applyClockTransition = useCallback((action: 'togglePause' | 'toggleBreak') => {
+    const next = transitionFocusClock(clockState(), action, Date.now());
+    accumulatedFocusSecondsRef.current = next.focusSeconds;
+    accumulatedBreakSecondsRef.current = next.breakSeconds;
+    anchorTimestampRef.current = next.focusAnchorMs;
+    breakAnchorTimestampRef.current = next.breakAnchorMs;
+    isPausedRef.current = next.paused;
+    isCampActiveRef.current = next.onBreak;
+    breakCountRef.current = next.breakCount;
+    setIsPaused(next.paused);
+    setIsCampActive(next.onBreak);
+    setBreakCount(next.breakCount);
+    setElapsedCountUp(Math.floor(next.focusSeconds));
+    setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - next.focusSeconds)));
+    setBreakSeconds(Math.floor(next.breakSeconds));
+    liveOwnerDeviceRef.current = myDeviceId;
+    lastCloudSyncRef.current = 0; // acquire ownership on next immediate upload
+    persistSessionState(true);
+    syncNativeState();
+  }, [clockState, myDeviceId, totalSeconds, persistSessionState, syncNativeState]);
+
   const handleTogglePause = useCallback(() => {
     soundEngine.playClick();
-    const now = Date.now();
+    applyClockTransition('togglePause');
+    if (!isPausedRef.current) backgroundFocus.startKeepAlive();
+  }, [applyClockTransition]);
 
-    if (!isPausedRef.current) {
-      // Going into pause: lock in elapsed time up to right now
-      if (!isCampActiveRef.current) {
-        const delta = Math.max(0, (now - anchorTimestampRef.current) / 1000);
-        accumulatedFocusSecondsRef.current += delta;
-      } else {
-        const bDelta = Math.max(0, (now - breakAnchorTimestampRef.current) / 1000);
-        accumulatedBreakSecondsRef.current += bDelta;
-      }
-      anchorTimestampRef.current = now;
-      breakAnchorTimestampRef.current = now;
-      isPausedRef.current = true;
-      setIsPaused(true);
-    } else {
-      // Resuming from pause: reset anchors to right now
-      anchorTimestampRef.current = now;
-      breakAnchorTimestampRef.current = now;
-      isPausedRef.current = false;
-      setIsPaused(false);
-      backgroundFocus.startKeepAlive();
-    }
-
-    setElapsedCountUp(Math.floor(computeCurrentFocusSeconds()));
-    setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - computeCurrentFocusSeconds())));
-    setBreakSeconds(Math.floor(computeCurrentBreakSeconds()));
-    persistSessionState(true);
-    syncNativeState();
-  }, [computeCurrentFocusSeconds, computeCurrentBreakSeconds, totalSeconds, persistSessionState, syncNativeState]);
-
-  // Thematic Break toggle with exact Wall-Clock Anchor updates
   const toggleThematicBreak = useCallback(() => {
-    const now = Date.now();
-    // Capture the pause state BEFORE clearing it. Otherwise a break started
-    // during a pause would incorrectly add the entire paused interval as work.
-    const wasPaused = isPausedRef.current;
-    if (wasPaused) {
-      isPausedRef.current = false;
-      setIsPaused(false);
-    }
-    if (!isCampActiveRef.current) {
-      accumulatedFocusSecondsRef.current += elapsedPreciseSecondsAtTransition(
-        anchorTimestampRef.current, now, wasPaused
-      );
-      breakAnchorTimestampRef.current = now;
-      isCampActiveRef.current = true;
-      setIsCampActive(true);
-      setBreakCount((prev) => prev + 1);
-    } else {
-      accumulatedBreakSecondsRef.current += elapsedPreciseSecondsAtTransition(
-        breakAnchorTimestampRef.current, now, wasPaused
-      );
-      anchorTimestampRef.current = now;
-      isCampActiveRef.current = false;
-      setIsCampActive(false);
-    }
-
-    setElapsedCountUp(Math.floor(computeCurrentFocusSeconds()));
-    setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - computeCurrentFocusSeconds())));
-    setBreakSeconds(Math.floor(computeCurrentBreakSeconds()));
-    persistSessionState(true);
-    syncNativeState();
-  }, [computeCurrentFocusSeconds, computeCurrentBreakSeconds, totalSeconds, persistSessionState, syncNativeState]);
+    soundEngine.playClick();
+    applyClockTransition('toggleBreak');
+    if (!isCampActiveRef.current) backgroundFocus.startKeepAlive();
+  }, [applyClockTransition]);
 
   // Register pause & break handlers for Lock-Screen MediaSession, PiP Capsule & Service Worker notification buttons
   useEffect(() => {
@@ -656,59 +617,73 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     }
   };
 
-  // Real-time Cross-Device Listener: If another device pauses, resumes, or finishes, sync immediately!
+  // A remote device may control the SAME session; old cache snapshots and
+  // different session IDs are never allowed to rewind our local counters.
+  const finishFromOtherDeviceRef = useRef(onAbandonSession);
+  finishFromOtherDeviceRef.current = onAbandonSession;
   useEffect(() => {
-    const userId = getEffectiveUid();
-    if (!userId) return;
-
-    const activeDocRef = doc(db, 'users', userId, 'active_focus', 'current');
+    const uid = getEffectiveUid();
+    if (!uid) return;
+    const activeDocRef = doc(db, 'users', uid, 'active_focus', 'current');
     const unsub = onSnapshot(
       activeDocRef,
+      { includeMetadataChanges: true },
       (snap) => {
-        if (!snap.exists()) return;
+        if (snap.metadata.fromCache || snap.metadata.hasPendingWrites ||
+            !snap.exists() || isSessionEndedRef.current) return;
+        if (auth.currentUser?.uid !== uid || !accountCacheIsBound(uid)) return;
         const data = snap.data();
-        if (!data) return;
-
-        // Only apply remote state changes if triggered by another device or if paused/camp state changed
-        if (
-          data.lastUpdatedByDeviceId &&
-          data.lastUpdatedByDeviceId !== myDeviceId
-        ) {
-          if (typeof data.anchorTimestamp === 'number') {
-            anchorTimestampRef.current = data.anchorTimestamp;
-          }
-          if (typeof data.accumulatedFocusSeconds === 'number') {
-            accumulatedFocusSecondsRef.current = data.accumulatedFocusSeconds;
-          }
-          if (typeof data.breakAnchorTimestamp === 'number') {
-            breakAnchorTimestampRef.current = data.breakAnchorTimestamp;
-          }
-          if (typeof data.accumulatedBreakSeconds === 'number') {
-            accumulatedBreakSecondsRef.current = data.accumulatedBreakSeconds;
-          }
-          const nextPaused = Boolean(data.isPaused);
-          const nextCamp = Boolean(data.isCampActive);
-          isPausedRef.current = nextPaused;
-          isCampActiveRef.current = nextCamp;
-          setIsPaused(nextPaused);
-          setIsCampActive(nextCamp);
-          if (data.timerType === 'stopwatch' || data.timerType === 'countdown') {
-            setCurrentTimerType(data.timerType);
-          }
-
-          const fSecs = computeCurrentFocusSeconds();
-          setElapsedCountUp(Math.floor(fSecs));
-          setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - fSecs)));
-          setBreakSeconds(Math.floor(computeCurrentBreakSeconds()));
+        if (!data || typeof data.startedAt !== 'number' ||
+            String(data.startedAt) !== String(startTimeRef.current)) return;
+        const updatedAt = Number(data.updatedAt) || 0;
+        if (!updatedAt || updatedAt <= lastRemoteUpdatedAtRef.current ||
+            updatedAt <= lastCloudSyncRef.current ||
+            data.lastUpdatedByDeviceId === myDeviceId) return;
+        lastRemoteUpdatedAtRef.current = updatedAt;
+        if (data.isFinished || data.isActive === false) {
+          isSessionEndedRef.current = true;
+          markSessionTerminated(startTimeRef.current);
+          backgroundFocus.stopAll();
+          if (isNativeFocusAvailable) void nativeFocus.stop();
+          finishFromOtherDeviceRef.current(undefined);
+          return;
         }
+        if (!data.lastUpdatedByDeviceId) return;
+        liveOwnerDeviceRef.current = data.lastUpdatedByDeviceId;
+        const startedBreak = !isCampActiveRef.current && Boolean(data.isCampActive);
+        if (typeof data.accumulatedFocusSeconds === 'number')
+          accumulatedFocusSecondsRef.current = Math.max(0, data.accumulatedFocusSeconds);
+        if (typeof data.accumulatedBreakSeconds === 'number')
+          accumulatedBreakSecondsRef.current = Math.max(0, data.accumulatedBreakSeconds);
+        if (typeof data.anchorTimestamp === 'number')
+          anchorTimestampRef.current = data.anchorTimestamp;
+        if (typeof data.breakAnchorTimestamp === 'number')
+          breakAnchorTimestampRef.current = data.breakAnchorTimestamp;
+        isPausedRef.current = Boolean(data.isPaused);
+        isCampActiveRef.current = Boolean(data.isCampActive);
+        setIsPaused(isPausedRef.current);
+        setIsCampActive(isCampActiveRef.current);
+        if (typeof data.breakCount === 'number' && Number.isFinite(data.breakCount)) {
+          breakCountRef.current = Math.max(breakCountRef.current, data.breakCount);
+        } else if (startedBreak) {
+          breakCountRef.current += 1;
+        }
+        setBreakCount(breakCountRef.current);
+        if (data.timerType === 'stopwatch' || data.timerType === 'countdown') {
+          setCurrentTimerType(data.timerType);
+        }
+        const next = readFocusClock(clockState(), Date.now());
+        setElapsedCountUp(Math.floor(next.focusSeconds));
+        setSecondsRemaining(Math.max(0, Math.ceil(totalSeconds - next.focusSeconds)));
+        setBreakSeconds(Math.floor(next.breakSeconds));
+        // Adopt remote notification state but do not publish it back: it
+        // belongs to the other device until this user operates a local button.
+        syncNativeState();
       },
-      () => {
-        // ignore
-      }
+      (error) => console.warn('[NevoFocus] Remote session control unavailable:', error)
     );
-
     return () => unsub();
-  }, [getEffectiveUid, myDeviceId, computeCurrentFocusSeconds, computeCurrentBreakSeconds, totalSeconds]);
+  }, [getEffectiveUid, myDeviceId, clockState, syncNativeState, totalSeconds]);
 
   const elapsedSeconds = currentTimerType === 'stopwatch' ? elapsedCountUp : Math.max(0, totalSeconds - secondsRemaining);
   const progress = Math.min(1, Math.max(0, elapsedSeconds / Math.max(1, totalSeconds)));
@@ -856,8 +831,9 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
     const pad = (n: number) => String(n).padStart(2, '0');
 
     // Tamamla tuşuna basıldığında (erken de olsa) o ana kadar geçen gerçek odak süresi esas alınır
-    const actualCompletedSeconds = Math.max(1, finalFocusSecs);
-    const actualCompletedMinutes = Math.max(1, Math.round(actualCompletedSeconds / 60));
+    // Never inflate a zero-length focus into a fictional second or minute.
+    const actualCompletedSeconds = Math.max(0, Math.floor(finalFocusSecs));
+    const actualCompletedMinutes = Math.round(actualCompletedSeconds / 60);
 
     const resolvedSubjectName = selectedTaskTitle
       ? subject.name
@@ -871,7 +847,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
         : subject.color;
 
     const session: FocusSession = {
-      id: `session-${Date.now()}`,
+      id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
       mode,
       subjectId:
         !selectedTaskId || subject.name === 'TYT Matematik' || mode === 'clock'
@@ -881,7 +857,9 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       subjectColor: resolvedSubjectColor,
       plannedMinutes,
       completedSeconds: actualCompletedSeconds,
-      breakSeconds: finalBreakSecs,
+      breakSeconds: Math.max(0, Math.floor(finalBreakSecs)),
+      breakCount: breakCountRef.current,
+      updatedAt: Date.now(),
       completed: isCompletedNaturally,
       timestamp: Date.now(),
       dateString: getLocalDateString(startD),
@@ -930,11 +908,44 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       }
     }
 
-    // Immediately save completed session to localStorage so even if page is refreshed while viewing the modal, stats are saved
+    // The completion popup is NOT a storage transaction. Store immediately,
+    // then queue a verified Firebase write even if the user never taps
+    // "İstatistiklere Kaydet". Repeating the same ID is idempotent.
+    let localSaved = false;
     try {
       saveSession(session);
-    } catch {}
-
+      localSaved = getStoredSessions().some(item => item.id === session.id);
+    } catch (error) {
+      console.error('[NevoFocus] Final focus record local storage failed:', error);
+    }
+    const uid = getEffectiveUid();
+    if (uid) {
+      setCloudSaveState('saving');
+      void syncAllToFirestore(
+        auth.currentUser,
+        localSaved ? getStoredSessions() : [session, ...getStoredSessions()],
+        getStoredTasks(),
+        getStoredProfile()
+      ).then(result => {
+        if (result.success) {
+          setCloudSaveState('verified');
+          setSessionSaveWarning(null);
+        } else {
+          setCloudSaveState('pending');
+          console.warn('[NevoFocus] Final focus backup pending retry:', result.message);
+        }
+      }).catch(error => {
+        setCloudSaveState('pending');
+        console.warn('[NevoFocus] Final focus backup pending retry:', error);
+      });
+    } else {
+      setCloudSaveState('local-only');
+    }
+    if (!localSaved) {
+      // Keep the record in React state while the student stays in the app.
+      // Never misrepresent failed local persistence as a confirmed backup.
+      setSessionSaveWarning('Cihazın yerel depolamasına kayıt yazılamadı. Bu ekranı kapatmadan depolama alanını kontrol et ve internet bağlantısı sağla.');
+    }
     setCompletedSessionData(session);
     setShowCompletionModal(true);
   };
@@ -1365,6 +1376,22 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
               {mode === 'exam' && '🕰️ ÖSYM Saat denemen başarıyla kaydedildi!'}
             </p>
 
+            {sessionSaveWarning && (
+              <p role="alert" className="mb-4 rounded-xl border border-red-400/40 bg-red-950/70 p-3 text-xs font-semibold text-red-200">
+                {sessionSaveWarning}
+              </p>
+            )}
+            <p aria-live="polite" className={`mb-3 text-xs font-semibold ${cloudSaveState === 'verified' ? 'text-emerald-300' : cloudSaveState === 'pending' || cloudSaveState === 'local-only' ? 'text-amber-300' : 'text-neutral-400'}`}>
+              {cloudSaveState === 'verified'
+                ? '✓ Firebase sunucusunda doğrulandı'
+                : cloudSaveState === 'saving'
+                ? 'Bulut kaydı doğrulanıyor…'
+                : cloudSaveState === 'pending'
+                ? 'Bulut kaydı beklemede · bağlantı düzelince otomatik yeniden denenecek'
+                : cloudSaveState === 'local-only'
+                ? 'Yalnızca cihazda kayıtlı · bulut için Google hesabıyla giriş yap'
+                : 'Çalışma kaydı hazırlanıyor'}
+            </p>
             {/* Recap */}
             <div className="grid grid-cols-3 gap-2 p-3.5 rounded-2xl bg-neutral-900/80 border border-neutral-800 mb-6 text-left">
               <div>

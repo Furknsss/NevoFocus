@@ -11,6 +11,7 @@ on:
       - 'src/services/accountDeletion.ts'
       - 'src/services/syncHealth.ts'
       - 'integration-tests/**'
+      - 'tests/**'
       - '.github/workflows/firebase-security.yml'
   workflow_dispatch:
 
