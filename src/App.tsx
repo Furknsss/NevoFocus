@@ -827,13 +827,13 @@ export default function App() {
 
   // Sync user status & study hours to Firestore for real community & room visibility
   const updateCloudStatus = useCallback(async (status: 'studying' | 'idle' | 'break', subjectName?: string, isOnlineOverride = true) => {
-    const effectiveUid = currentUser?.uid || auth.currentUser?.uid || (typeof window !== 'undefined' ? (localStorage.getItem('fokus_user_uid') || profile.userId) : profile.userId);
+    const effectiveUid = resolveSyncIdentity(currentUser || auth.currentUser, profile).uid;
     if (!effectiveUid) return;
     try {
       const liveInfo = getLiveRunningTelemetry();
       const resolvedStatus = status === 'idle' && !liveInfo.isRunning ? 'idle' : (liveInfo.isRunning ? liveInfo.status : status);
       const resolvedSecs = resolvedStatus === 'idle' ? 0 : liveInfo.currentSeconds;
-      const liveExtraMins = resolvedStatus === 'idle' ? 0 : Math.floor(resolvedSecs / 60);
+
       const todayStr = getLocalDateString(new Date());
       let savedRoomId = '';
       try {
@@ -858,11 +858,9 @@ export default function App() {
           currentMode: liveInfo.currentMode || currentActiveMode || 'forest',
           currentSeconds: resolvedSecs,
           todayDateString: todayStr,
-          baseTodayMinutes: todayMinutes,
-          todayTotalMinutes: todayMinutes + liveExtraMins,
-          totalFocusMinutes: Math.round(realTotalHours * 60) + liveExtraMins,
-          totalFocusHours: realTotalHours,
-          streakDays: realStreak,
+          // Presence is not an achievement. Never overwrite completed
+          // study statistics with uncommitted live minutes every 20 seconds.
+          activeFocusSeconds: resolvedSecs,
           activeRoomId: savedRoomId,
           isOnline: isOnlineOverride,
           lastActiveAt: Date.now(),
@@ -876,7 +874,7 @@ export default function App() {
 
   // Continuous 20-second presence & study-hours heartbeat + offline detection on tab close
   useEffect(() => {
-    const effectiveUid = currentUser?.uid || auth.currentUser?.uid || (typeof window !== 'undefined' ? (localStorage.getItem('fokus_user_uid') || profile.userId) : profile.userId);
+    const effectiveUid = resolveSyncIdentity(currentUser || auth.currentUser, profile).uid;
     if (!effectiveUid) return;
 
     const sendHeartbeat = () => {
@@ -1072,7 +1070,7 @@ export default function App() {
     }
 
     const effectiveUser = currentUser || auth.currentUser;
-    const effectiveUid = effectiveUser?.uid || (typeof window !== 'undefined' ? (localStorage.getItem('fokus_user_uid') || profile.userId) : profile.userId);
+    const effectiveUid = resolveSyncIdentity(effectiveUser, profile).uid;
     if (effectiveUid) {
       try {
         const activeRef = doc(db, 'users', effectiveUid, 'active_focus', 'current');
@@ -2000,7 +1998,7 @@ export default function App() {
             backgroundFocus.stopAll();
     if (isNativeFocusAvailable) void nativeFocus.stop();
 
-            const effectiveUid = currentUser?.uid || auth.currentUser?.uid || (typeof window !== 'undefined' ? localStorage.getItem('fokus_user_uid') : null);
+            const effectiveUid = resolveSyncIdentity(currentUser || auth.currentUser, profile).uid;
             if (effectiveUid) {
               try {
                 const activeRef = doc(db, 'users', effectiveUid, 'active_focus', 'current');
@@ -2075,7 +2073,7 @@ export default function App() {
             try {
               localStorage.removeItem('fokus_active_session_running');
             } catch {}
-            const effectiveUid = currentUser?.uid || auth.currentUser?.uid || (typeof window !== 'undefined' ? localStorage.getItem('fokus_user_uid') : null);
+            const effectiveUid = resolveSyncIdentity(currentUser || auth.currentUser, profile).uid;
             if (effectiveUid) {
               try {
                 const activeRef = doc(db, 'users', effectiveUid, 'active_focus', 'current');
