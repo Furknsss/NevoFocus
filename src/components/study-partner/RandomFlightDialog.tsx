@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Check, Clock3, MapPin, Pause, Plane, Play, RotateCcw, X } from 'lucide-react';
+import { ArrowRight, Check, Clock3, Globe2, MapPin, Pause, Plane, Play, RotateCcw, X } from 'lucide-react';
 import { AIRPORT_HOLD_MS, FLIGHT_SCAN_MS, flightProgress } from './flightMotion';
 import { PartnerGlobe } from './PartnerGlobe';
 import { AIRPORT_HISTORY_KEY, FLIGHT_SESSION_KEY, ROUTE_HISTORY_KEY, flightBands, flightRemaining,
@@ -12,7 +12,6 @@ import './randomFlight.css';
 
 type Phase = 'setup' | 'origin-spin' | 'origin-found' | 'arrival-spin' | 'ticket' | 'flying' | 'landed';
 const num = new Intl.NumberFormat('tr');
-const airportLocation = (a: Airport) => `${a.city}, ${countryLabel(a.country)}`;
 function readFlight() {
   try { return restoreFlight(localStorage.getItem(FLIGHT_SESSION_KEY)); } catch { return null; }
 }
@@ -27,8 +26,8 @@ function AirportField({ label, airport }: { label: string; airport?: Airport }) 
   return <div className="rf-stop">
     <small>{label}</small>
     <b>{airport?.code || '···'}</b>
-    <span>{airport ? airportLocation(airport) : 'Henüz seçilmedi'}</span>
-    {airport && <em>{airport.name}</em>}
+    <span>{airport?.city || 'Henüz seçilmedi'}</span>
+    {airport && <><span className="rf-ticket-country"><Globe2 size={12} aria-hidden />{countryLabel(airport.country)}</span><em>{airport.name}</em></>}
   </div>;
 }
 
@@ -154,6 +153,10 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
           <PartnerGlobe key={round} {...globePoint} scanKey={leg} scanMs={FLIGHT_SCAN_MS}
             reveal={phase === 'origin-found' || toVisible} idle={phase === 'setup'}
             routeFrom={toVisible ? route?.from : undefined} airframe={airframe} />
+          {route && fromVisible && <div className="rf-globe-endpoints" aria-label="Rotanın ülkeleri">
+            <div className="rf-globe-tag"><span>KALKIŞ · {route.from.code}</span><strong>{countryLabel(route.from.country)}</strong></div>
+            {toVisible && <div className="rf-globe-tag"><span>VARIŞ · {route.to.code}</span><strong>{countryLabel(route.to.country)}</strong></div>}
+          </div>}
           {route && phase !== 'setup' && <div className="rf-globe-hud">
             <span className="rf-globe-status"><i />{stageCopy[phase]}</span>
             <span>{phase === 'landed' ? route.to.code : isFlying ? `${route.from.code} → ${route.to.code}` : leg === 'first' ? '01 / 02' : '02 / 02'}</span>

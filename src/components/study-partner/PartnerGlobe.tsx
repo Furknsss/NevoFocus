@@ -111,12 +111,13 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
 
     let signature = '', frame = 0, disposed = false, ready = false, revealAt = 0, airframeAt = 0;
     let activeState: Airframe['state'] | undefined;
+    let followAt = 0;
     const setupAt = performance.now();
     let lastDraw = 0, cameraLon = options.current.lon + 46, cameraLat = options.current.lat * .51, radius = 4;
     let drawnProgress = options.current.airframe?.progress ?? 0;
     let observedScanKey: string | number | undefined;
     let scanStarted = setupAt, scanOriginLon = cameraLon, scanOriginLat = cameraLat;
-    const ringPosition = new THREE.Vector3(), targetCamera = new THREE.Vector3();
+    const ringPosition = new THREE.Vector3(), targetCamera = new THREE.Vector3(), viewAim = new THREE.Vector3();
     const planeScreen = new THREE.Vector3(), nextScreen = new THREE.Vector3(), previousScreen = new THREE.Vector3();
 
     const draw = (stamp: number) => {
@@ -132,6 +133,8 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
       if (target.reveal && !revealAt) revealAt = stamp;
       if (!target.reveal) revealAt = 0;
       if (airframe?.state !== activeState) { activeState = airframe?.state; airframeAt = stamp; }
+      if (airframe && !followAt) followAt = stamp;
+      if (!airframe) followAt = 0;
       const revealAge = revealAt ? stamp - revealAt : 0;
       const modeAge = stamp - airframeAt;
       const showRoute = !!from && target.reveal && (reduce.matches || !!airframe || revealAge > 460);
@@ -184,13 +187,14 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
           drawnProgress = desiredProgress;
         }
         const point = greatCirclePoint(from, target, drawnProgress);
-        const lookAhead = greatCirclePoint(from, target, Math.min(1, drawnProgress + .055));
-        cameraPoint = reduce.matches ? point : lookAhead;
-        wantedRadius = airframe.state === 'arrived' ? 3.51 : 3.66;
+        cameraPoint = point;
+        // Bring the globe nearer once a flight starts; keep the same framing while paused.
+        wantedRadius = airframe.state === 'arrived' ? 2.47 : 2.31;
         const lift = airframe.state === 'airborne' && drawnProgress < .015
           ? smoothStep(modeAge / 2000) * .045 * (1 - drawnProgress / .015) : 0;
         visualPoint(point, plane.position, arcRadius(drawnProgress) + .035 + lift);
-        plane.scale.setScalar(airframe.state === 'arrived' ? .185 : .217);
+        const iconSize = airframe.state === 'arrived' ? .108 : .119;
+        plane.scale.setScalar(iconSize * Math.min(1.24, Math.max(1, 1 / camera.aspect)));
         traveledGeometry.setDrawRange(0, Math.max(1, Math.floor(drawnProgress * routeSteps) + 1));
       }
       const fade = reduce.matches ? 1 : 1 - Math.exp(-dt / (target.reveal ? 290 : 95));
@@ -198,7 +202,14 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
       cameraLat += (cameraPoint.lat - cameraLat) * fade;
       radius += (wantedRadius - radius) * fade;
       visualPoint({ lat: Math.max(-87, Math.min(87, cameraLat)), lon: cameraLon }, targetCamera, radius);
-      camera.position.copy(targetCamera); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+      camera.position.copy(targetCamera);
+      viewAim.set(0, 0, 0);
+      if (airframe && from && showRoute) {
+        // Aim at the actual sprite, not a point ahead of the aircraft.
+        const blend = reduce.matches ? 1 : smoothStep((stamp - followAt) / 650);
+        viewAim.copy(plane.position).multiplyScalar(blend);
+      }
+      camera.lookAt(viewAim); camera.updateMatrixWorld();
       key.position.copy(camera.position).add(keyOffset);
 
       if (from && plane.visible) {
@@ -261,6 +272,7 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
 
   const flatLine = useMemo(() => routeFrom ? flatArc(routeFrom, { lat, lon }) : '', [routeFrom, lat, lon]);
   const position = routeFrom && airframe ? greatCirclePoint(routeFrom, { lat, lon }, airframe.progress) : null;
+  const fallbackZoom = airframe?.state === 'arrived' ? 1.65 : 2.08;
   const flatAngle = (() => {
     if (!routeFrom || !airframe) return 0;
     const a = greatCirclePoint(routeFrom, {lat, lon}, Math.max(0, airframe.progress - .005));
@@ -272,12 +284,20 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
       <div className={`sp-globe-fallback ${reveal ? 'sp-globe-revealed' : idle ? 'sp-globe-idle' : ''}`}
         style={{ '--city-x': `${50 + lon / 3.6}%`, '--city-y': `${50 - lat / 1.8}%`, '--scan-duration': `${scanMs}ms` } as CSSProperties} />
       {position && routeFrom && <div className="rf-flat-map">
-        <svg className="rf-flat-route" viewBox="0 0 1000 500" preserveAspectRatio="none">
-          {[-1000, 0, 1000].map(offset => <polyline key={offset} points={flatLine} transform={`translate(${offset} 0)`} />)}
-          <circle cx={flatX(routeFrom.lon)} cy={flatY(routeFrom.lat)} r="7" />
-          <circle cx={flatX(lon)} cy={flatY(lat)} r="7" data-destination="true" />
-        </svg>
-        <Plane className="rf-flat-aircraft" style={{ left: `${50 + position.lon / 3.6}%`, top: `${50 - position.lat / 1.8}%`, '--flat-heading': `${flatAngle - 45}deg` } as CSSProperties} size={22} />
+        <div className="rf-flat-pan" style={{
+          '--flat-map-width': `${fallbackZoom * 100}%`, '--flat-map-height': `${fallbackZoom * 100}%`,
+          '--flat-map-left': `${50 - flatX(position.lon) / 10 * fallbackZoom}%`,
+          '--flat-map-top': `${50 - flatY(position.lat) / 5 * fallbackZoom}%`,
+        } as CSSProperties}>
+          {[-1, 0, 1].map(tile => <div className="rf-flat-tile" key={tile} style={{ left: `${tile * 100}%` }}>
+            <svg className="rf-flat-route" viewBox="0 0 1000 500" preserveAspectRatio="none">
+              {[-1000, 0, 1000].map(offset => <polyline key={offset} points={flatLine} transform={`translate(${offset} 0)`} />)}
+              <circle cx={flatX(routeFrom.lon)} cy={flatY(routeFrom.lat)} r="5" />
+              <circle cx={flatX(lon)} cy={flatY(lat)} r="5" data-destination="true" />
+            </svg>
+          </div>)}
+        </div>
+        <Plane className="rf-flat-aircraft" style={{ '--flat-heading': `${flatAngle - 45}deg` } as CSSProperties} size={26} />
       </div>}
     </div>
   );
