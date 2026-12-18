@@ -1,0 +1,42 @@
+import type { Point } from './worldCatalog';
+
+export const FLIGHT_SCAN_MS = 3900;
+export const AIRPORT_HOLD_MS = 1750;
+export const PARTNER_SCAN_MS = 3600;
+export type AirframeState = 'airborne' | 'paused' | 'arrived';
+export type Airframe = { progress: number; state: AirframeState };
+
+export const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+export function flightProgress(remaining: number, total: number): number {
+  return total > 0 ? clamp01(1 - remaining / total) : 0;
+}
+export const smoothStep = (x: number) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
+export function cameraSweep(start: number, end: number, elapsed: number, duration: number): number {
+  const short = ((end - start + 540) % 360 + 360) % 360 - 180;
+  const distance = short > 0 ? short - 360 : short + 360;
+  return start + distance * smoothStep(elapsed / duration);
+}
+
+export function unitFromPoint({ lat, lon }: Point): [number, number, number] {
+  const p = lat * Math.PI / 180, t = lon * Math.PI / 180;
+  return [Math.cos(p) * Math.cos(t), Math.sin(p), -Math.cos(p) * Math.sin(t)];
+}
+export function greatCirclePoint(origin: Point, destination: Point, progress: number): Point {
+  const t = clamp01(progress);
+  if (t === 0) return origin;
+  if (t === 1) return destination;
+  const a = unitFromPoint(origin), b = unitFromPoint(destination);
+  const dot = Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
+  const omega = Math.acos(dot);
+  let ix = b[0] - a[0] * dot, iy = b[1] - a[1] * dot, iz = b[2] - a[2] * dot;
+  let norm = Math.hypot(ix, iy, iz);
+  if (norm < 1e-10) {
+    if (dot > 0) return origin;
+    const [vx, vy, vz] = Math.abs(a[1]) < .9 ? [0, 1, 0] : [1, 0, 0];
+    ix = a[1] * vz - a[2] * vy; iy = a[2] * vx - a[0] * vz; iz = a[0] * vy - a[1] * vx;
+    norm = Math.hypot(ix, iy, iz);
+  }
+  const c = Math.cos(omega * t), s = Math.sin(omega * t) / norm;
+  const x = a[0] * c + ix * s, y = a[1] * c + iy * s, z = a[2] * c + iz * s;
+  return { lat: Math.atan2(y, Math.hypot(x, z)) * 180 / Math.PI, lon: Math.atan2(-z, x) * 180 / Math.PI };
+}

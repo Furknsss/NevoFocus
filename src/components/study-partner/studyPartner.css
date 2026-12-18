@@ -56,3 +56,7 @@
 .sp-reflect{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin:14px 0}.sp-reflect button{margin:0}
 @media(max-width:430px){.sp-dialog{border-radius:21px}.sp-header{padding:9px 11px}.sp-brand{gap:5px;letter-spacing:.1em}.sp-presets{gap:4px}.sp-presets button{font-size:13px}.sp-icon{width:33px;height:33px;flex-basis:33px}}
 @media(prefers-reduced-motion:reduce){.sp-dialog *{animation:none!important;transition:none!important}}
+.sp-scan-track{height:2px;max-width:172px;margin:13px auto 0;overflow:hidden;border-radius:4px;background:#b8d2ff24}
+.sp-scan-track span{display:block;width:100%;height:100%;transform-origin:left;background:linear-gradient(90deg,transparent,#89d9ff,#d1fff4);animation:sp-scan-progress var(--scan-duration,3600ms) cubic-bezier(.36,.02,.55,.99) both}
+.sp-globe-fallback{animation-duration:var(--scan-duration,4500ms)}
+@keyframes sp-scan-progress{from{transform:scaleX(.03)}to{transform:scaleX(1)}}

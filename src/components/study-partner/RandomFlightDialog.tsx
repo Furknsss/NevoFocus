@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, Check, Clock3, MapPin, Pause, Plane, Play, RotateCcw, X } from 'lucide-react';
+import { AIRPORT_HOLD_MS, FLIGHT_SCAN_MS, flightProgress } from './flightMotion';
 import { PartnerGlobe } from './PartnerGlobe';
 import { AIRPORT_HISTORY_KEY, FLIGHT_SESSION_KEY, ROUTE_HISTORY_KEY, flightBands, flightRemaining,
   readableDuration, restoreFlight, routeKey, selectRoute, type Flight, type FlightBand, type Route,
@@ -47,8 +48,11 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
   const heading = useRef<HTMLHeadingElement>(null);
   const isFlying = phase === 'flying';
   const paused = isFlying && flight?.deadline === null;
-  const seconds = flight ? Math.ceil(flightRemaining(flight, now) / 1000) : 0;
-  const progress = route ? Math.max(0, 1 - seconds / (route.minutes * 60)) : 0;
+  const timeLeft = flight ? flightRemaining(flight, now) : 0;
+  const seconds = Math.ceil(timeLeft / 1000);
+  const progress = flight ? flightProgress(timeLeft, flight.minutes * 60_000) : 0;
+  const airframe = isFlying ? { state: paused ? 'paused' as const : 'airborne' as const, progress }
+    : phase === 'landed' ? { state: 'arrived' as const, progress: 1 } : undefined;
   const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .slice(route && route.minutes >= 60 ? 0 : 1).map(x => String(x).padStart(2, '0')).join(':');
   const fromVisible = !['setup', 'origin-spin'].includes(phase);
@@ -76,10 +80,10 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
     }
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const transitions = {
-      'origin-spin': ['origin-found', 2200], 'origin-found': ['arrival-spin', 1250], 'arrival-spin': ['ticket', 2200],
+      'origin-spin': ['origin-found', FLIGHT_SCAN_MS], 'origin-found': ['arrival-spin', AIRPORT_HOLD_MS], 'arrival-spin': ['ticket', FLIGHT_SCAN_MS],
     } as const;
     const [next, time] = transitions[phase as keyof typeof transitions];
-    const id = window.setTimeout(() => setPhase(next), reduce ? 420 : time);
+    const id = window.setTimeout(() => setPhase(next), reduce ? 450 : time);
     return () => window.clearTimeout(id);
   }, [phase, round]);
   useEffect(() => {
@@ -134,7 +138,7 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
     setFlight(next); writeFlight(next); setNow(stamp);
   }
   const requestClose = () => isFlying ? setShowExit(true) : onClose();
-  // Keep both optical stages mounted through their reveal, then reset the globe for the second spin.
+  // Both reveals and the airborne map share one renderer so camera transitions stay continuous.
   const leg = phase === 'origin-spin' || phase === 'origin-found' ? 'first' : 'second';
   const globePoint = route && phase !== 'setup' ? (leg === 'first' ? route.from : route.to) : { lat: 18, lon: 11 };
 
@@ -145,16 +149,21 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
           <div className="sp-brand"><Plane size={17} /> <span>NEVOFOCUS</span><span className="sp-header-divider" /><span>RASTGELE UÇUŞ</span></div>
           <button type="button" className="sp-icon" onClick={requestClose} aria-label="Kapat"><X size={21} /></button>
         </header>
-        {!isFlying && phase !== 'landed' && <div className="rf-orbit">
+        <div className="rf-orbit" data-flight-phase={phase} aria-label={airframe ? 'Uçağın rota üzerindeki konumu' : undefined}>
           <div className="sp-stars" aria-hidden="true" />
-          <PartnerGlobe key={`${round}-${phase === 'setup' ? 'idle' : leg}`} {...globePoint}
-            reveal={phase === 'origin-found' || phase === 'ticket'} idle={phase === 'setup'}
-            routeFrom={phase === 'ticket' ? route?.from : undefined} />
-        </div>}
+          <PartnerGlobe key={round} {...globePoint} scanKey={leg} scanMs={FLIGHT_SCAN_MS}
+            reveal={phase === 'origin-found' || toVisible} idle={phase === 'setup'}
+            routeFrom={toVisible ? route?.from : undefined} airframe={airframe} />
+          {route && phase !== 'setup' && <div className="rf-globe-hud">
+            <span className="rf-globe-status"><i />{stageCopy[phase]}</span>
+            <span>{phase === 'landed' ? route.to.code : isFlying ? `${route.from.code} → ${route.to.code}` : leg === 'first' ? '01 / 02' : '02 / 02'}</span>
+          </div>}
+          {(phase === 'origin-spin' || phase === 'arrival-spin') && <div className="sp-scan-track rf-scan-track" key={phase} aria-hidden="true"><span style={{'--scan-duration': `${FLIGHT_SCAN_MS}ms`} as React.CSSProperties}/></div>}
+        </div>
         <section className="sp-content rf-content">
-          <div className="sp-eyebrow"><span /> {isFlying ? 'ORTAK ODAK ROTASI' : 'DÜNYADAN BİR ROTA'}</div>
+          <div className="sp-eyebrow"><span /> {isFlying ? 'ODAK ROTASI' : phase === 'landed' ? 'İNDİ' : 'DÜNYADAN BİR ROTA'}</div>
           <h2 id="rf-title" ref={heading} tabIndex={-1} aria-live="polite">{stageCopy[phase]}</h2>
-          <div className="rf-ticket" aria-label="Uçak bileti">
+          <div className="rf-ticket" aria-label="Uçak bileti" data-flight-phase={phase}>
             <div className="rf-ticket-top"><span>NEVO · BİNİŞ KARTI</span><Plane size={17} aria-hidden /></div>
             <div className="rf-route">
               <AirportField label="KALKIŞ" airport={fromVisible ? route?.from : undefined} />

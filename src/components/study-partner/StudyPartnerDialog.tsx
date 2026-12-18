@@ -7,6 +7,7 @@ import {
   CITY_HISTORY_KEY, COUNTRY_HISTORY_KEY, NAME_HISTORY_KEY,
   resumePartnerSession, validMinutes, type Partner, type PartnerSession,
 } from './studyPartnerModel';
+import { PARTNER_SCAN_MS } from './flightMotion';
 import { loadCities, readRecent, rememberRecent } from './worldCatalog';
 import './studyPartner.css';
 
@@ -111,7 +112,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
       setStage('searching');
       window.clearTimeout(pending.current);
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      pending.current = window.setTimeout(() => setStage('matched'), reduced ? 160 : 2300);
+      pending.current = window.setTimeout(() => setStage('matched'), reduced ? 360 : PARTNER_SCAN_MS);
     } catch {
       if (mounted.current) setMatchError(true);
     } finally {
@@ -192,7 +193,9 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
               <button className="sp-primary" onClick={start}><Play size={17} fill="currentColor" /> Birlikte başla</button>
               {matchError && <p role="alert">Şehir kataloğu yüklenemedi.</p>}
               <button className="sp-ghost" disabled={loadingCities} onClick={() => void beginMatch()}>{loadingCities ? 'Şehirler yükleniyor…' : 'Başka partner seç'} <ChevronRight size={15} /></button>
-            </> : <p>{minutes} dakikalık seans hazırlanıyor.</p>}
+            </> : <><p>{minutes} dakikalık seans hazırlanıyor.</p>
+              <div className="sp-scan-track" aria-hidden="true"><span style={{ '--scan-duration': `${PARTNER_SCAN_MS}ms` } as React.CSSProperties} /></div>
+            </>}
           </div>
         </div>}
         {stage === 'session' && partner && <section className="sp-content sp-room">
