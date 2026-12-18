@@ -1,0 +1,3 @@
+World map geometry: Natural Earth, 1:110m Admin 0 Countries (public domain).
+https://www.naturalearthdata.com/about/terms-of-use/
+Styling and equirectangular projection are produced for NevoFocus.
