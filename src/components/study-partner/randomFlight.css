@@ -48,7 +48,11 @@
 .rf-scan-track span{background:linear-gradient(90deg,transparent,#ffb289,#ffe4c7)}
 .rf-ticket[data-flight-phase="origin-found"] .rf-stop:first-child b,.rf-ticket[data-flight-phase="ticket"] .rf-stop:last-child b{animation:rf-reveal .52s cubic-bezier(.18,.76,.24,1) both}
 .rf-flat-map{position:absolute;top:10%;width:min(78%,440px);height:74%;border-radius:18px;overflow:hidden;border:1px solid #a1c4f74a;background:radial-gradient(ellipse,#5488db14,#02112ca6),url('/study-partner/world.svg') center/100% 100%}
-.rf-flat-map svg{position:absolute;transform:translate(-50%,-50%) rotate(36deg);color:#ffe4c8;filter:drop-shadow(0 0 5px #ff9f71);transition:left .24s linear,top .24s linear}
+.rf-flat-aircraft{position:absolute;transform:translate(-50%,-50%) rotate(var(--flat-heading,36deg));color:#ffe4c8;filter:drop-shadow(0 0 5px #ff9f71)}
+.rf-flat-route{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.rf-flat-route polyline{fill:none;stroke:#ffdbb8;stroke-width:1.25;vector-effect:non-scaling-stroke}
+.rf-flat-route circle{fill:#a0e8ff;stroke:#0b233f;stroke-width:1;vector-effect:non-scaling-stroke}
+.rf-flat-route circle[data-destination]{fill:#ffcfaa}
 .sp-globe[data-rendered="true"] .rf-flat-map,.sp-globe:has(.rf-flat-map) .sp-globe-fallback{display:none}
 @keyframes rf-touchdown{0%{box-shadow:0 0 0 0 #b1ffe4a3}100%{box-shadow:0 0 0 8px #b1ffe400}}
 @keyframes rf-reveal{0%{opacity:.18;transform:translateY(4px);filter:blur(2px)}100%{opacity:1;transform:translateY(0);filter:blur(0)}}

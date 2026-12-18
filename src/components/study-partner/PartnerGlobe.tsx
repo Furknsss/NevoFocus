@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { Plane } from 'lucide-react';
 import * as THREE from 'three';
 import { cameraSweep, clamp01, greatCirclePoint, PARTNER_SCAN_MS, smoothStep, unitFromPoint, type Airframe } from './flightMotion';
@@ -12,6 +12,18 @@ const keyOffset = new THREE.Vector3(-1.8, 2.3, .55);
 const visualPoint = (point: Point, out: THREE.Vector3, radius = 1) => out.set(...unitFromPoint(point)).multiplyScalar(radius);
 const arcRadius = (progress: number) => 1.041 + Math.sin(Math.PI * progress) * .11;
 const turnDelta = (from: number, to: number) => (((to - from + 180) % 360) + 360) % 360 - 180;
+const flatX = (lon: number) => (lon + 180) * 1000 / 360;
+const flatY = (lat: number) => (90 - lat) * 500 / 180;
+function flatArc(from: Point, to: Point) {
+  let prev = from.lon, lon = from.lon;
+  const polyline = Array.from({length: 51}, (_, i) => {
+    const p = greatCirclePoint(from, to, i / 50);
+    lon += turnDelta(prev, p.lon);
+    prev = p.lon;
+    return `${flatX(lon).toFixed(1)},${flatY(p.lat).toFixed(1)}`;
+  }).join(' ');
+  return polyline;
+}
 
 function makePlaneTexture() {
   const canvas = document.createElement('canvas');
@@ -247,13 +259,25 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
     };
   }, []);
 
+  const flatLine = useMemo(() => routeFrom ? flatArc(routeFrom, { lat, lon }) : '', [routeFrom, lat, lon]);
   const position = routeFrom && airframe ? greatCirclePoint(routeFrom, { lat, lon }, airframe.progress) : null;
+  const flatAngle = (() => {
+    if (!routeFrom || !airframe) return 0;
+    const a = greatCirclePoint(routeFrom, {lat, lon}, Math.max(0, airframe.progress - .005));
+    const b = greatCirclePoint(routeFrom, {lat, lon}, Math.min(1, airframe.progress + .005));
+    return Math.atan2(turnDelta(a.lon, b.lon), b.lat - a.lat) * 180 / Math.PI;
+  })();
   return (
     <div className="sp-globe" ref={host} aria-hidden="true">
       <div className={`sp-globe-fallback ${reveal ? 'sp-globe-revealed' : idle ? 'sp-globe-idle' : ''}`}
         style={{ '--city-x': `${50 + lon / 3.6}%`, '--city-y': `${50 - lat / 1.8}%`, '--scan-duration': `${scanMs}ms` } as CSSProperties} />
-      {position && <div className="rf-flat-map">
-        <Plane style={{ left: `${50 + position.lon / 3.6}%`, top: `${50 - position.lat / 1.8}%` }} size={22} />
+      {position && routeFrom && <div className="rf-flat-map">
+        <svg className="rf-flat-route" viewBox="0 0 1000 500" preserveAspectRatio="none">
+          {[-1000, 0, 1000].map(offset => <polyline key={offset} points={flatLine} transform={`translate(${offset} 0)`} />)}
+          <circle cx={flatX(routeFrom.lon)} cy={flatY(routeFrom.lat)} r="7" />
+          <circle cx={flatX(lon)} cy={flatY(lat)} r="7" data-destination="true" />
+        </svg>
+        <Plane className="rf-flat-aircraft" style={{ left: `${50 + position.lon / 3.6}%`, top: `${50 - position.lat / 1.8}%`, '--flat-heading': `${flatAngle - 45}deg` } as CSSProperties} size={22} />
       </div>}
     </div>
   );
