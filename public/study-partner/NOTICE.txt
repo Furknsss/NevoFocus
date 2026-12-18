@@ -1,3 +1,8 @@
 World map geometry: Natural Earth, 1:110m Admin 0 Countries (public domain).
 https://www.naturalearthdata.com/about/terms-of-use/
 Styling and equirectangular projection are produced for NevoFocus.
+
+Airports: OurAirports open data, public domain (https://ourairports.com/data/).
+Curated to land airports with IATA codes and scheduled service.
+Cities: Natural Earth 1:10m Populated Places Simple, public domain.
+Run python3 scripts/refresh-focus-world.py to update both from upstream.

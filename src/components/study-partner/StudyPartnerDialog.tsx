@@ -3,9 +3,11 @@ import { ArrowRight, BookOpen, Check, ChevronRight, CircleHelp, Clock3, Globe2, 
 import { createPortal } from 'react-dom';
 import { PartnerGlobe } from './PartnerGlobe';
 import {
-  PARTNER_SESSION_KEY, pausePartnerSession, pickStudyPartner, remainingMs, restorePartnerSession,
+  PARTNER_SESSION_KEY, pausePartnerSession, createWorldPartner, remainingMs, restorePartnerSession,
+  CITY_HISTORY_KEY, COUNTRY_HISTORY_KEY, NAME_HISTORY_KEY,
   resumePartnerSession, validMinutes, type Partner, type PartnerSession,
 } from './studyPartnerModel';
+import { loadCities, readRecent, rememberRecent } from './worldCatalog';
 import './studyPartner.css';
 
 type Stage = 'setup' | 'searching' | 'matched' | 'session' | 'done';
@@ -38,6 +40,10 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
   const scroller = useRef<HTMLDivElement>(null);
   const stageFocus = useRef<HTMLElement>(null);
   const pending = useRef<number | undefined>(undefined);
+  const mounted = useRef(true);
+  const inFlight = useRef(false);
+  const [loadingCities, setLoadingCities] = useState(false);
+  const [matchError, setMatchError] = useState(false);
   const valid = validMinutes(Number(minutes));
   const remaining = session ? Math.ceil(remainingMs(session, now) / 1000) : 0;
   const progress = session ? Math.max(0, Math.min(1, 1 - remaining / (session.minutes * 60))) : 0;
@@ -50,9 +56,11 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
     if (!node) return;
     const prior = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const originalOverflow = document.body.style.overflow;
+    mounted.current = true;
     node.showModal();
     document.body.style.overflow = 'hidden';
     return () => {
+      mounted.current = false;
       node.close();
       document.body.style.overflow = originalOverflow;
       prior?.focus();
@@ -84,16 +92,32 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
     };
   }, [stage, session]);
 
-  function beginMatch(next = pickStudyPartner(partner ?? undefined)) {
-    if (!valid) return;
-    setShowInfo(false);
-    try { localStorage.setItem(infoKey, 'seen'); } catch {}
-    setPartner(next);
-    setMatchRun((round) => round + 1);
-    setStage('searching');
-    window.clearTimeout(pending.current);
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    pending.current = window.setTimeout(() => setStage('matched'), reduced ? 160 : 2300);
+  async function beginMatch() {
+    if (!valid || inFlight.current) return;
+    inFlight.current = true;
+    setLoadingCities(true);
+    setMatchError(false);
+    try {
+      const cities = await loadCities();
+      if (!mounted.current) return;
+      const next = createWorldPartner(cities, readRecent(CITY_HISTORY_KEY), readRecent(COUNTRY_HISTORY_KEY), readRecent(NAME_HISTORY_KEY));
+      rememberRecent(CITY_HISTORY_KEY, [next.cityId!], 240);
+      rememberRecent(COUNTRY_HISTORY_KEY, [next.countryCode!], 18);
+      rememberRecent(NAME_HISTORY_KEY, [next.name], 14);
+      setShowInfo(false);
+      try { localStorage.setItem(infoKey, 'seen'); } catch {}
+      setPartner(next);
+      setMatchRun((round) => round + 1);
+      setStage('searching');
+      window.clearTimeout(pending.current);
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      pending.current = window.setTimeout(() => setStage('matched'), reduced ? 160 : 2300);
+    } catch {
+      if (mounted.current) setMatchError(true);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setLoadingCities(false);
+    }
   }
   function start() {
     if (!partner || !valid) return;
@@ -152,7 +176,8 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
           <label className="sp-label sp-goal"><span><BookOpen size={16} /> Bu seansın hedefi <small>İsteğe bağlı</small></span>
             <input value={goal} maxLength={100} onChange={(event) => setGoal(event.target.value)} placeholder="Örn. 20 paragraf sorusu" />
           </label>
-          <button className="sp-primary" disabled={!valid}>Partner bul <ArrowRight size={18} /></button>
+          {matchError && <p role="alert">Şehir kataloğu yüklenemedi. Yeniden deneyebilirsin.</p>}
+          <button className="sp-primary" disabled={!valid || loadingCities}>{loadingCities ? 'Şehirler yükleniyor…' : 'Partner bul'} <ArrowRight size={18} /></button>
         </form>}
         {globeVisible && <div className="sp-search" data-phase={stage}>
           <div className="sp-stars" aria-hidden="true" />
@@ -165,7 +190,8 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
             {stage === 'matched' ? <>
               <p>{partner.city}, {partner.country} <span className="sp-middle">·</span> {minutes} dakikalık ortak seans</p>
               <button className="sp-primary" onClick={start}><Play size={17} fill="currentColor" /> Birlikte başla</button>
-              <button className="sp-ghost" onClick={() => beginMatch()}>Başka partner seç <ChevronRight size={15} /></button>
+              {matchError && <p role="alert">Şehir kataloğu yüklenemedi.</p>}
+              <button className="sp-ghost" disabled={loadingCities} onClick={() => void beginMatch()}>{loadingCities ? 'Şehirler yükleniyor…' : 'Başka partner seç'} <ChevronRight size={15} /></button>
             </> : <p>{minutes} dakikalık seans hazırlanıyor.</p>}
           </div>
         </div>}

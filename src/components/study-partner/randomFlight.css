@@ -1,0 +1,39 @@
+.rf-dialog .sp-shell{background:radial-gradient(ellipse at 46% 3%,#2a365e80,transparent 60%),#0b101d}
+.rf-dialog .sp-header{background:#080e1ad4}
+.rf-dialog .sp-brand svg,.rf-dialog .sp-eyebrow{color:#ffc8a1}
+.rf-dialog .sp-eyebrow span{background:#ffd2af;box-shadow:0 0 13px #ff9e6c}
+.rf-orbit{position:relative;isolation:isolate;background:radial-gradient(ellipse at 50% 43%,#20568c62 0,#192f5f44 51%,transparent 78%)}
+.rf-orbit .sp-globe{height:clamp(142px,34dvh,300px)}
+.rf-orbit .sp-globe-fallback{width:min(59%,240px,26dvh)}
+.sp-globe-idle{animation:none}
+.rf-content{padding-top:10px}
+.rf-content h2{font-size:clamp(23px,5vw,38px);margin-bottom:15px}
+.rf-ticket{position:relative;border:1px solid #9fbae64c;border-radius:17px;overflow:hidden;background:linear-gradient(140deg,#202d46,#142136 64%,#17243a);box-shadow:0 12px 26px #03060b4d}
+.rf-ticket-top,.rf-ticket-bottom{display:flex;justify-content:space-between;align-items:center;gap:7px;padding:10px 14px}
+.rf-ticket-top{background:#96bdff10;letter-spacing:.16em;font-size:10px;font-weight:850;color:#d2e6fd}
+.rf-ticket-top svg{color:#ffbd91}
+.rf-route{display:grid;grid-template-columns:minmax(0,1fr) 40px minmax(0,1fr);gap:5px;padding:12px 14px 14px;align-items:center}
+.rf-stop{display:grid;align-content:start;gap:3px;min-width:0}
+.rf-stop:last-child{text-align:right}
+.rf-stop small{color:#a4b7d8;font-size:9px;letter-spacing:.18em;font-weight:800}
+.rf-stop b{font-size:clamp(23px,6vw,38px);line-height:1.1;letter-spacing:-.025em;color:#fff;white-space:nowrap}
+.rf-stop span{font-size:12px;line-height:1.25;color:#ecf3ff;font-weight:700;overflow-wrap:anywhere}
+.rf-stop em{font-style:normal;font-size:10px;line-height:1.25;color:#abbede;overflow-wrap:anywhere}
+.rf-ticket-line{position:relative;display:grid;place-items:center;color:#fcc39c}
+.rf-ticket-line::before{content:'';position:absolute;left:0;right:0;border-top:1px dashed #99bef769}
+.rf-ticket-line svg{position:relative;background:#1b2940;border-radius:5px;padding:1px;transform:rotate(40deg)}
+.rf-ticket-bottom{border-top:1px dashed #bacffd48;color:#cddffc;font-size:13px;font-variant-numeric:tabular-nums;font-weight:700}
+.rf-ticket-bottom span{display:flex;align-items:center;gap:6px}
+.rf-ticket-bottom svg{color:#ffc7a0;flex-shrink:0}
+.rf-bands{margin-top:14px}
+.rf-bands>div{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.rf-bands button{display:grid;gap:2px;min-height:41px;align-content:center;text-align:left;padding:5px 9px;background:#ffffff0a;color:#e9f2ff;border:1px solid #7da0d93b;border-radius:10px;font-size:11px;font-weight:760;cursor:pointer}
+.rf-bands button[aria-pressed=true]{border-color:#fac3a3;background:#ffc29b19;color:#ffddc8}
+.rf-bands button small{display:block;color:#adbfdd;font-size:9px;font-weight:500;white-space:nowrap}
+.rf-dialog .sp-primary{background:linear-gradient(100deg,#ffccac,#ffaf85);color:#361703;box-shadow:0 8px 27px #ffab8b28;margin-top:13px}
+.rf-content p{margin:9px 0 12px;font-size:12px}
+.rf-content .rf-estimate{margin-bottom:0}
+.rf-clock{text-align:center;margin-top:24px}
+.rf-progress span{background:linear-gradient(90deg,#e99872,#ffd5ab)}
+.rf-data{margin-top:11px;text-align:center;color:#9aaed0;font-size:10px}
+@media(max-width:420px){.rf-route{grid-template-columns:minmax(0,1fr) 29px minmax(0,1fr);gap:3px;padding-inline:11px}.rf-ticket-bottom{font-size:11px}}

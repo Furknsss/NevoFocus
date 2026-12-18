@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 
+import type { Point } from './worldCatalog';
+
 const mapUrl = '/study-partner/world.svg';
 
-export function PartnerGlobe({ lat, lon, reveal }: { lat: number; lon: number; reveal: boolean }) {
+export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false }: Point & { reveal: boolean; routeFrom?: Point; idle?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
-  const state = useRef({ lat, lon, reveal });
-  state.current = { lat, lon, reveal };
+  const state = useRef({ lat, lon, reveal, routeFrom, idle });
+  state.current = { lat, lon, reveal, routeFrom, idle };
 
   useEffect(() => {
     const el = host.current;
@@ -56,13 +58,37 @@ export function PartnerGlobe({ lat, lon, reveal }: { lat: number; lon: number; r
       color: '#8dffe3', side: THREE.DoubleSide, transparent: true, depthWrite: false,
     });
     const pulse = new THREE.Mesh(pulseGeometry, pulseMaterial);
-    scene.add(marker, pulse);
+    const departure = new THREE.Mesh(markerGeometry, markerMaterial);
+    const routeMaterial = new THREE.LineBasicMaterial({ color: '#9dffe0', transparent: true, opacity: .85 });
+    const routeGeometry = new THREE.BufferGeometry();
+    const routeLine = new THREE.Line(routeGeometry, routeMaterial);
+    scene.add(marker, pulse, departure, routeLine);
+    departure.visible = routeLine.visible = false;
+    let routeSignature = '';
     const radial = new THREE.Vector3();
     const zAxis = new THREE.Vector3(0, 0, 1);
     const locate = (north: number, east: number, out: THREE.Vector3) => {
       const phi = THREE.MathUtils.degToRad(north), theta = THREE.MathUtils.degToRad(east);
       const cos = Math.cos(phi);
       return out.set(cos * Math.cos(theta), Math.sin(phi), -cos * Math.sin(theta));
+    };
+
+    const routeMidpoint = new THREE.Vector3();
+    const placeRoute = (from: Point, to: Point) => {
+      const a = locate(from.lat, from.lon, new THREE.Vector3());
+      const b = locate(to.lat, to.lon, new THREE.Vector3());
+      const angle = a.angleTo(b), denom = Math.sin(angle);
+      const points = Array.from({ length: 57 }, (_, i) => {
+        const t = i / 56;
+        const v = denom > .0001
+          ? a.clone().multiplyScalar(Math.sin((1 - t) * angle) / denom).addScaledVector(b, Math.sin(t * angle) / denom)
+          : a.clone().lerp(b, t).normalize();
+        return v.multiplyScalar(1.035 + Math.sin(Math.PI * t) * .13);
+      });
+      routeGeometry.setFromPoints(points);
+      routeGeometry.computeBoundingSphere();
+      departure.position.copy(a).multiplyScalar(1.032);
+      routeMidpoint.copy(a).add(b).normalize();
     };
 
     let frame = 0, disposed = false, ready = false, revealTime = 0;
@@ -74,10 +100,22 @@ export function PartnerGlobe({ lat, lon, reveal }: { lat: number; lon: number; r
       const elapsed = (now - start) / 1000;
       if (target.reveal && !revealTime) revealTime = now;
       if (!target.reveal) revealTime = 0;
-      const desiredLon = target.reveal ? 0 : motion.matches ? -35 : -40 + elapsed * 109;
+      const from = target.routeFrom;
+      if (from && target.reveal) {
+        const signature = `${from.lat}/${from.lon}/${target.lat}/${target.lon}`;
+        if (signature !== routeSignature) {
+          placeRoute(from, target);
+          routeSignature = signature;
+        }
+      }
+      const showRoute = Boolean(from && target.reveal && (motion.matches || now - revealTime > 380));
+      departure.visible = routeLine.visible = showRoute;
+      const midLon = THREE.MathUtils.radToDeg(Math.atan2(-routeMidpoint.z, routeMidpoint.x));
+      const midLat = THREE.MathUtils.radToDeg(Math.asin(routeMidpoint.y));
+      const desiredLon = target.reveal ? (showRoute ? midLon - target.lon : 0) : target.idle || motion.matches ? -35 : -40 + elapsed * 109;
       const turn = ((desiredLon - lonOffset + 540) % 360 + 360) % 360 - 180;
       lonOffset += turn * (motion.matches ? 1 : target.reveal ? .075 : .08);
-      latOffset += ((target.reveal ? 0 : 13 - target.lat) - latOffset) * (motion.matches ? 1 : .071);
+      latOffset += ((target.reveal ? (showRoute ? midLat - target.lat : 0) : 13 - target.lat) - latOffset) * (motion.matches ? 1 : .071);
       radius += ((target.reveal ? 3.48 : 4.15) - radius) * (motion.matches ? 1 : .06);
       locate(target.lat + latOffset, target.lon + lonOffset, camera.position).multiplyScalar(radius);
       camera.lookAt(0, 0, 0);
@@ -92,7 +130,7 @@ export function PartnerGlobe({ lat, lon, reveal }: { lat: number; lon: number; r
       pulse.scale.setScalar(1 + t * 1.6);
       pulseMaterial.opacity = .88 * (1 - t);
       renderer.render(scene, camera);
-      if (!target.reveal || now - revealTime < 1800) frame = requestAnimationFrame(render);
+      if ((!target.idle && !target.reveal) || (target.idle && elapsed < 1) || (target.reveal && now - revealTime < (showRoute ? 2100 : 1800))) frame = requestAnimationFrame(render);
     };
     const resize = () => {
       const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
@@ -125,13 +163,14 @@ export function PartnerGlobe({ lat, lon, reveal }: { lat: number; lon: number; r
       el.removeAttribute('data-rendered');
       texture.dispose(); sphere.dispose(); surface.dispose(); atmosphere.dispose();
       markerGeometry.dispose(); markerMaterial.dispose(); pulseGeometry.dispose(); pulseMaterial.dispose();
+      routeGeometry.dispose(); routeMaterial.dispose();
       renderer.dispose();
     };
   }, []);
 
   return (
     <div className="sp-globe" ref={host} aria-hidden="true">
-      <div className={`sp-globe-fallback ${reveal ? 'sp-globe-revealed' : ''}`}
+      <div className={`sp-globe-fallback ${reveal ? 'sp-globe-revealed' : idle ? 'sp-globe-idle' : ''}`}
         style={{ '--city-x': `${50 + lon / 3.6}%`, '--city-y': `${50 - lat / 1.8}%` } as React.CSSProperties} />
     </div>
   );
