@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { lazy, Suspense, useState, useMemo } from 'react';
 import {
   Play,
   Clock,
@@ -14,7 +14,9 @@ import {
   CheckSquare,
   Timer,
   Hourglass,
-  Calendar
+  Calendar,
+  Globe2,
+  ArrowRight
 } from 'lucide-react';
 import { FocusModeType, SubjectItem, FocusTask, FlightAirport, UserProfile, SERBEST_CALISMA_SUBJECT } from '../types';
 import { ALL_AIRPORTS, TURKEY_AIRPORTS, WORLD_AIRPORTS } from '../utils/airports';
@@ -24,6 +26,8 @@ import { ActiveDiveCanvas } from './visuals/ActiveDiveCanvas';
 import { ActiveForestCanvas } from './visuals/ActiveForestCanvas';
 import { BoardingPassCard } from './flight/BoardingPassCard';
 import { soundEngine } from '../utils/audio';
+
+const StudyPartnerDialog = lazy(() => import('./study-partner/StudyPartnerDialog'));
 
 interface DedicatedModeScreenProps {
   mode: FocusModeType;
@@ -68,6 +72,7 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
   selectedTreeSpecies: propSelectedTreeSpecies,
   onSelectTreeSpecies,
 }) => {
+  const [partnerOpen, setPartnerOpen] = useState(false);
   const [selectedPeak, setSelectedPeak] = useState('Kaçkar Zirvesi (3,937m)');
   const [localTreeSpecies, setLocalTreeSpecies] = useState('Meşe Ağacı');
   const selectedTreeSpecies = propSelectedTreeSpecies || localTreeSpecies;
@@ -612,6 +617,23 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
                 : `Geri sayım · ${durationMinutes} dakikalık odaklanma`}
             </p>
           </section>
+
+          <button type="button" onClick={() => { soundEngine.playClick(); setPartnerOpen(true); }}
+            className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border border-sky-300/25 bg-[#0e192c] p-3 text-left transition hover:border-sky-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200 sm:gap-5 sm:px-5">
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-r from-cyan-400/12 via-transparent to-indigo-400/15" />
+            <span className="relative grid size-12 shrink-0 place-items-center rounded-2xl border border-sky-200/25 bg-sky-300/10 text-sky-200 sm:size-14">
+              <Globe2 aria-hidden="true" className="size-6" />
+            </span>
+            <span className="relative min-w-0 flex-1">
+              <span className="block text-[10px] font-bold tracking-[.16em] text-sky-200">ORTAK MASA</span>
+              <span className="block text-base font-extrabold text-white sm:text-xl">Rastgele biriyle çalış</span>
+              <span className="mt-0.5 block text-xs text-slate-300">Aynı anda, dünyanın iki ayrı köşesinde.</span>
+            </span>
+            <ArrowRight aria-hidden="true" className="relative size-5 shrink-0 text-sky-100 transition group-hover:translate-x-1 motion-reduce:transition-none" />
+          </button>
+          {partnerOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Ortak masa hazırlanıyor…</p>}>
+            <StudyPartnerDialog onClose={() => setPartnerOpen(false)} />
+          </Suspense>}
 
           {renderUnifiedTaskTimerBar(
             'Odaklanmaya Başla',
