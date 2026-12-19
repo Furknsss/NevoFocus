@@ -8,3 +8,5 @@ Cities: Natural Earth 1:10m Populated Places Simple, public domain.
 Run python3 scripts/refresh-focus-world.py to update both from upstream.
 
 world-v2.webp is a raster copy of world.svg used to keep the original map detail without rasterizing SVG at runtime.
+
+Coastal close-ups: Natural Earth 1:10m Admin 0 Countries (public domain), derived by scripts/build-airport-insets.py.

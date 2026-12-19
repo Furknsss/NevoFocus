@@ -21,16 +21,18 @@ try {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base);
-    const open = page.getByRole('button', { name: /Rastgele bir yere uç/ });
+    const open = page.getByRole('button', { name: /Rastgele çalış/ });
     const dialog = page.getByRole('dialog');
     await open.click();
     assert.equal(await open.count(), 1);
+    await page.getByRole('button', {name:/Uçak yolculuğu/}).click();
     assert.equal(await page.getByRole('button', { name: /Rastgele biriyle çalış/ }).count(), 0);
     if (width === 800) await dialog.getByRole('button', { name: 'Sanal yol arkadaşıyla' }).click();
     await dialog.getByRole('button', { name: 'Rota seç' }).click();
     await dialog.getByRole('heading', { name: 'Biletin hazır' }).waitFor({ timeout: 20000 });
     assert.equal(await dialog.locator('.rf-ticket-partner').count(), width === 800 ? 1 : 0);
     assert.equal(await dialog.locator('.rf-ticket-country').count(), 2);
+    assert.equal(await dialog.locator('.rf-picker-pin').getAttribute('data-airport'), await dialog.locator('.rf-stop').last().locator('b').innerText());
     if (process.env.NEVO_SCREENSHOTS) await page.screenshot({path: `${process.env.NEVO_SCREENSHOTS}/ticket-${width}.png`});
     await dialog.getByRole('button', { name: 'Uçağa bin ve odaklan' }).click();
     await dialog.getByText('BİNİLDİ', { exact: true }).waitFor();
@@ -52,7 +54,7 @@ try {
     await dialog.getByRole('button', { name: 'Mola ver' }).click();
     const remaining = await dialog.getByRole('timer').innerText();
     await page.reload();
-    await open.click();
+    await page.getByRole('button', {name:/Yolculuğa dön/}).click();
     await dialog.getByRole('button', { name: 'Devam et' }).waitFor();
     assert.equal(await dialog.getByRole('timer').innerText(), remaining);
     if (width === 800) assert.equal(await cabin.getByRole('button', { name:'Enerji' }).isEnabled(), false);

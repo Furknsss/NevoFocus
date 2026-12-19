@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, Check, Clock3, Globe2, UserRound, UsersRound, MapPin, Pause, Plane, Play, RotateCcw, X } from 'lucide-react';
 import { AIRPORT_HOLD_MS, FLIGHT_SCAN_MS, flightProgress } from './flightMotion';
-import { PartnerGlobe, warmGlobeImage } from './PartnerGlobe';
+import { AirportAtlas, PartnerGlobe, warmGlobeImage } from './PartnerGlobe';
 import { AIRPORT_HISTORY_KEY, ROUTE_HISTORY_KEY, createFlightPartner, flightBands, flightRemaining,
   readableDuration, routeKey, selectRoute, type FlightBand, type Route,
 } from './randomFlightModel';
@@ -13,6 +13,7 @@ import type { FocusSession } from '../../types';
 import { isAuxiliaryStorageKey, discardAuxiliary, beginAuxiliary, finishAuxiliary, newAuxiliary, readAuxiliary, toggleAuxiliary } from '../../utils/auxiliaryFocus';
 import './studyPartner.css';
 import './randomFlight.css';
+import './flightPicker.css';
 
 type Phase = 'setup' | 'origin-spin' | 'origin-found' | 'arrival-spin' | 'ticket' | 'flying' | 'landed';
 const num = new Intl.NumberFormat('tr');
@@ -40,8 +41,7 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
   const [error, setError] = useState('');
   const [showExit, setShowExit] = useState(false);
   const [round, setRound] = useState(0);
-  const [visualReady, setVisualReady] = useState(false);
-  const [airportTotal, setAirportTotal] = useState<number>();
+  const [catalogCoverage, setCatalogCoverage] = useState<{ airports: number; regions: number }>();
   const active = useRef(true), pending = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -79,15 +79,14 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
       heading.current?.focus({ preventScroll: true });
       return;
     }
-    if (!visualReady) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const transitions = {
       'origin-spin': ['origin-found', FLIGHT_SCAN_MS], 'origin-found': ['arrival-spin', AIRPORT_HOLD_MS], 'arrival-spin': ['ticket', FLIGHT_SCAN_MS],
     } as const;
     const [next, time] = transitions[phase as keyof typeof transitions];
-    const id = window.setTimeout(() => setPhase(next), reduce ? 450 : time);
+    const id = window.setTimeout(() => setPhase(next), reduce ? 220 : time);
     return () => window.clearTimeout(id);
-  }, [phase, round, visualReady]);
+  }, [phase, round]);
   useEffect(() => {
     if (!flight || !isFlying) return;
     const update = () => {
@@ -116,7 +115,7 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
     try {
       const airports = await loadAirports();
       if (!active.current) return;
-      setAirportTotal(airports.length);
+      setCatalogCoverage({airports: airports.length, regions: new Set(airports.map(airport => airport.country)).size});
       const next = selectRoute(airports, band, readRecent(AIRPORT_HISTORY_KEY), readRecent(ROUTE_HISTORY_KEY));
       if (!next) { setError('Bu süre aralığında rota bulunamadı. Başka bir aralık seçmeyi dene.'); return; }
       rememberRecent(AIRPORT_HISTORY_KEY, [next.from.code, next.to.code], 180);
@@ -158,32 +157,33 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
     else refreshFlight();
   }
   const requestClose = () => isFlying ? setShowExit(true) : onClose();
-  // Both reveals and the airborne map share one renderer so camera transitions stay continuous.
-  const leg = phase === 'origin-spin' || phase === 'origin-found' ? 'first' : 'second';
-  const globePoint = route && phase !== 'setup' ? (leg === 'first' ? route.from : route.to) : { lat: 18, lon: 11 };
+  // During selection the camera is fixed: only an actual airport can receive the pin.
+  const originStage = phase === 'origin-spin' || phase === 'origin-found';
+  const selecting = phase === 'origin-spin' || phase === 'arrival-spin';
+  const atlasAirport = phase === 'setup' ? undefined : originStage ? route?.from : route?.to;
 
   return createPortal(
     <dialog ref={dialog} className="sp-dialog rf-dialog" aria-labelledby="rf-title" onCancel={(e) => { e.preventDefault(); requestClose(); }}>
       <div className="sp-shell">
         <header className="sp-header">
-          <div className="sp-brand"><Plane size={17} /> <span>NEVOFOCUS</span><span className="sp-header-divider" /><span>ODAK YOLCULUĞU</span></div>
+          <div className="sp-brand"><Plane size={17} /> <span>NEVOFOCUS</span><span className="sp-header-divider" /><span>UÇAK · DÜNYA</span></div>
           <button type="button" className="sp-icon" onClick={requestClose} aria-label="Kapat"><X size={21} /></button>
         </header>
         <div className="rf-flight-visual" data-cabin={isFlying}>
         <div className="rf-orbit" data-flight-phase={phase} aria-label={airframe ? 'Uçağın rota üzerindeki konumu' : undefined}>
-          <div className="sp-stars" aria-hidden="true" />
-          <PartnerGlobe onVisualReady={() => setVisualReady(true)} {...globePoint} scanKey={`${round}/${leg}`} scanMs={FLIGHT_SCAN_MS}
-            reveal={phase === 'origin-found' || toVisible} idle={phase === 'setup'}
-            routeFrom={toVisible ? route?.from : undefined} airframe={airframe} />
-          {route && fromVisible && <div className="rf-globe-endpoints" aria-label="Rotanın ülkeleri">
-            <div className="rf-globe-tag"><span>KALKIŞ · {route.from.code}</span><strong>{countryLabel(route.from.country)}</strong></div>
-            {toVisible && <div className="rf-globe-tag"><span>VARIŞ · {route.to.code}</span><strong>{countryLabel(route.to.country)}</strong></div>}
-          </div>}
-          {route && phase !== 'setup' && <div className="rf-globe-hud">
-            <span className="rf-globe-status"><i />{stageCopy[phase]}</span>
-            <span>{phase === 'landed' ? route.to.code : isFlying ? `${route.from.code} → ${route.to.code}` : leg === 'first' ? '01 / 02' : '02 / 02'}</span>
-          </div>}
-          {visualReady && (phase === 'origin-spin' || phase === 'arrival-spin') && <div className="sp-scan-track rf-scan-track" key={phase} aria-hidden="true"><span style={{'--scan-duration': `${FLIGHT_SCAN_MS}ms`} as React.CSSProperties}/></div>}
+          {route && airframe ? <>
+            <div className="sp-stars" aria-hidden="true" />
+            <PartnerGlobe {...route.to} reveal routeFrom={route.from} airframe={airframe} />
+            <div className="rf-globe-endpoints" aria-label="Rotanın ülkeleri">
+              <div className="rf-globe-tag"><span>KALKIŞ · {route.from.code}</span><strong>{countryLabel(route.from.country)}</strong></div>
+              <div className="rf-globe-tag"><span>VARIŞ · {route.to.code}</span><strong>{countryLabel(route.to.country)}</strong></div>
+            </div>
+            <div className="rf-globe-hud">
+              <span className="rf-globe-status"><i />{stageCopy[phase]}</span>
+              <span>{phase === 'landed' ? route.to.code : `${route.from.code} → ${route.to.code}`}</span>
+            </div>
+          </> : <AirportAtlas airport={atlasAirport} origin={phase === 'ticket' ? route?.from : undefined}
+            leg={originStage ? 'origin' : 'arrival'} selecting={selecting} round={round} />}
         </div>
           {isFlying && <FlightCabin partner={flight?.partner} paused={paused} />}
         </div>
@@ -260,7 +260,7 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
             <button type="button" className="sp-primary" onClick={() => { setRoute(null); setFlight(null); setPartner(undefined); setBoarded(false); setPhase('setup'); }}>Yeni uçuş <ArrowRight size={17} /></button>
           </>}
           {error && <p role="alert">{error}</p>}
-          {airportTotal && !isFlying && phase !== 'landed' && <div className="rf-data">{num.format(airportTotal)} havalimanı · OurAirports</div>}
+          {catalogCoverage && !isFlying && phase !== 'landed' && <div className="rf-data">{num.format(catalogCoverage.airports)} havalimanı · {num.format(catalogCoverage.regions)} ülke ve bölge · OurAirports</div>}
         </section>
       </div>
     </dialog>, document.body,

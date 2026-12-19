@@ -1,0 +1,99 @@
+/* The selection is a flat chart so the pin cannot detach from its real airport
+   as a textured globe or camera moves underneath. In-flight rendering is separate. */
+.rf-picker {
+  padding: 12px 14px 11px;
+  max-width: 660px;
+  margin-inline: auto;
+}
+.rf-picker-bar, .rf-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #a9c7e4;
+  font-size: clamp(9px, 1.5vw, 11px);
+  letter-spacing: .11em;
+}
+.rf-picker-bar { padding: 2px 1px 8px; }
+.rf-picker-bar b, .rf-picker-footer b { color: #ffddc1; font-weight: 850; }
+.rf-picker-bar span { display:flex; align-items:center; gap:6px; letter-spacing:.01em; text-align:right; }
+.rf-picker-bar i { width:6px; height:6px; border-radius:50%; background:#89f1d8; flex:none; box-shadow:0 0 8px #89f1d880; }
+.rf-picker[data-selecting=true] .rf-picker-bar i { background:#ffc28b; box-shadow:0 0 8px #ffc28b80; }
+.rf-picker-map {
+  isolation: isolate;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2;
+  border: 1px solid #8ab7de55;
+  border-radius: 15px;
+  background: #183d73;
+  box-shadow: inset 0 0 0 1px #152944, 0 6px 22px #02081766;
+}
+.rf-picker-map img, .rf-picker-map > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+.rf-picker-map img { object-fit: fill; filter: saturate(.8) brightness(.86); }
+.rf-picker-map::after {
+  content:'';
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  box-shadow:inset 0 0 26px #091836aa;
+  background:linear-gradient(180deg,#a0ccfa17,transparent 46%,#06162e30);
+}
+.rf-picker-map > svg { z-index: 1; }
+.rf-picker-map polyline { fill:none; stroke:#fcdfbd; stroke-width:1.6; stroke-dasharray:3 4; stroke-linecap:round; }
+.rf-picker-map circle { fill:#b2e9fa; stroke:#111936; stroke-width:2; }
+.rf-picker-footer { padding: 8px 1px 0; }
+.rf-picker-footer b { min-width: 33px; text-align: right; }
+.rf-picker-pin { position:absolute; z-index:2; width:0; height:0; pointer-events:none; }
+.rf-picker-pin i {
+  position: absolute;
+  width: 21px;
+  height: 21px;
+  top: -10px;
+  left: -10px;
+  border: 1px solid #ffe0b0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px #ffc39353, inset 0 0 0 3px #11203b85;
+  animation:rf-pin-lock .78s ease-out both .26s;
+}
+.rf-picker-pin span {
+  position:absolute;
+  top:-27px;
+  left:-15px;
+  color:#fff2e6;
+  filter:drop-shadow(0 3px 5px #030a19c0);
+  animation:rf-pin-seat .68s cubic-bezier(.15,.72,.24,1) both;
+}
+.rf-picker-pin svg { display:block; fill:#b85129; }
+.rf-picker-pin svg circle { fill:#381827; stroke:#fff2e6; stroke-width:1.8; }
+@keyframes rf-pin-seat {
+  0% { opacity:0; transform:translateY(-17px) scale(.86); }
+  28% {opacity:1;}
+  76% {transform:translateY(1px) scale(1);}
+  100% {opacity:1;transform:translateY(0) scale(1);}
+}
+@keyframes rf-pin-lock {
+  0% {opacity:0;transform:scale(.5);}
+  52% {opacity:1;transform:scale(1.26);}
+  100% {opacity:.72;transform:scale(1);}
+}
+@media (max-width: 480px) {
+  .rf-picker { padding-inline:11px; }
+  .rf-picker-map { border-radius:11px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .rf-picker-pin i, .rf-picker-pin span { animation:none; }
+}
+.rf-picker-inset{position:absolute;z-index:2;right:5px;top:5px;width:clamp(56px,14%,92px);overflow:hidden;border-radius:9px;border:1px solid #a1d6e273;background:#163452;box-shadow:0 5px 12px #0815248a;pointer-events:none}
+.rf-picker-inset[data-side=left]{right:auto;left:5px}
+.rf-picker-inset svg{width:100%;height:auto;display:block}
+.rf-picker-inset path{fill:#80af91;stroke:#bde2b3;stroke-width:.7}
+.rf-picker-inset b{display:block;padding:3px 5px;background:#0b263c;font-size:clamp(6px,1.4vw,9px);color:#def0f7;text-align:center;letter-spacing:.08em}

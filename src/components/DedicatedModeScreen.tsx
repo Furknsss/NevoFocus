@@ -29,6 +29,8 @@ import { WeeklyFocusCard } from './WeeklyFocusCard';
 import type { AuxiliaryKind } from '../utils/focusSessionRecord';
 
 const StudyPartnerDialog = lazy(() => import('./study-partner/StudyPartnerDialog'));
+const BusJourneyDialog = lazy(() => import('./study-partner/BusJourneyDialog'));
+const TravelChooser = lazy(() => import('./study-partner/TravelChooser'));
 const RandomFlightDialog = lazy(() => import('./study-partner/RandomFlightDialog'));
 
 interface DedicatedModeScreenProps {
@@ -83,10 +85,17 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
   onSelectTreeSpecies,
 }) => {
   const [partnerOpen, setPartnerOpen] = useState(false);
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const [busOpen, setBusOpen] = useState(false);
   const [randomFlightOpen, setRandomFlightOpen] = useState(false);
   const busy = regularFocusBusy || auxiliaryActive.length > 0;
-  const auxUnavailable = (kind: AuxiliaryKind) =>
-    !auxiliaryOwner || regularFocusBusy || (auxiliaryActive.length > 0 && !auxiliaryActive.includes(kind));
+  const openJourney = () => {
+    soundEngine.playClick();
+    if (auxiliaryActive.includes('partner')) setPartnerOpen(true);
+    else if (auxiliaryActive.includes('random-flight')) setRandomFlightOpen(true);
+    else if (auxiliaryActive.includes('bus')) setBusOpen(true);
+    else setChooserOpen(true);
+  };
   const [selectedPeak, setSelectedPeak] = useState('Kaçkar Zirvesi (3,937m)');
   const [localTreeSpecies, setLocalTreeSpecies] = useState('Meşe Ağacı');
   const selectedTreeSpecies = propSelectedTreeSpecies || localTreeSpecies;
@@ -345,6 +354,7 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
         <div className="mb-5 rounded-2xl border border-sky-300/20 bg-slate-900 p-3 text-sm text-sky-100">
           {auxiliaryActive.includes('partner') && <button type="button" onClick={() => setPartnerOpen(true)} className="block p-2 font-semibold">Ortak Masa’ya dön</button>}
           {auxiliaryActive.includes('random-flight') && <button type="button" onClick={() => setRandomFlightOpen(true)} className="block p-2 font-semibold">Rastgele Uçuş’a dön</button>}
+          {auxiliaryActive.includes('bus') && <button type="button" onClick={() => setBusOpen(true)} className="block p-2 font-semibold">Otobüse dön</button>}
         </div>
       )}
 
@@ -649,7 +659,7 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
             Çalışırken süre, mola ve duraklatma kontrolleri tek ekranda kalır.
           </p>
 
-          <button type="button" disabled={auxUnavailable('random-flight')} onClick={() => { soundEngine.playClick(); setRandomFlightOpen(true); }}
+          <button type="button" disabled={!auxiliaryOwner || regularFocusBusy} onClick={openJourney}
             className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border disabled:cursor-not-allowed disabled:opacity-50 border-orange-200/25 bg-[#221a19] p-3 text-left transition hover:border-orange-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-200 sm:gap-5 sm:px-5">
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-r from-orange-400/15 via-transparent to-sky-400/10" />
             <span className="relative grid size-12 shrink-0 place-items-center rounded-2xl border border-orange-200/25 bg-orange-300/10 text-orange-200 sm:size-14">
@@ -657,8 +667,8 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
             </span>
             <span className="relative min-w-0 flex-1">
               <span className="block text-[10px] font-bold tracking-[.16em] text-orange-200">ODAK YOLCULUĞU</span>
-              <span className="block text-base font-extrabold text-white sm:text-xl">Rastgele bir yere uç</span>
-              <span className="mt-0.5 block text-xs text-slate-300">Tek başına veya sanal yol arkadaşınla.</span>
+              <span className="block text-base font-extrabold text-white sm:text-xl">{auxiliaryActive.length ? 'Yolculuğa dön' : 'Rastgele çalış'}</span>
+              <span className="mt-0.5 block text-xs text-slate-300">Türkiye’de otobüsle veya dünyada uçakla.</span>
             </span>
             <ArrowRight aria-hidden="true" className="relative size-5 shrink-0 text-orange-100 transition group-hover:translate-x-1 motion-reduce:transition-none" />
           </button>
@@ -668,6 +678,16 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
       )}
       {auxiliaryOwner && !regularFocusBusy && partnerOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Ortak masa hazırlanıyor…</p>}>
         <StudyPartnerDialog key={auxiliaryOwner} owner={auxiliaryOwner} canStart={canStartAuxiliary} onRecord={onRecordFocus} onClose={() => setPartnerOpen(false)} />
+      </Suspense>}
+      {auxiliaryOwner && !regularFocusBusy && chooserOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Seçenekler hazırlanıyor…</p>}>
+        <TravelChooser onClose={() => setChooserOpen(false)} onSelect={(kind) => {
+          setChooserOpen(false);
+          if (kind === 'bus') setBusOpen(true);
+          else setRandomFlightOpen(true);
+        }} />
+      </Suspense>}
+      {auxiliaryOwner && !regularFocusBusy && busOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Türkiye haritası hazırlanıyor…</p>}>
+        <BusJourneyDialog key={auxiliaryOwner} owner={auxiliaryOwner} canStart={canStartAuxiliary} onRecord={onRecordFocus} onClose={() => setBusOpen(false)} />
       </Suspense>}
       {auxiliaryOwner && !regularFocusBusy && randomFlightOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Uçuş ekranı hazırlanıyor…</p>}>
         <RandomFlightDialog key={auxiliaryOwner} owner={auxiliaryOwner} canStart={canStartAuxiliary} onRecord={onRecordFocus} onClose={() => setRandomFlightOpen(false)} />

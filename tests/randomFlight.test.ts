@@ -83,3 +83,10 @@ test('journey storage preserves the virtual companion without changing legacy ti
   assert.equal(restoreFlight(JSON.stringify(base))?.partner, undefined);
   assert.equal(restoreFlight(JSON.stringify({ ...base, partner: { ...partner, cityId: 'flight-JFK' } }))?.partner, undefined);
 });
+
+test('virtual companion display names use the destination country pool', () => {
+  const get = (code: string) => airports.find(a => a.code === code)!;
+  assert.equal(createFlightPartner(get('FCO'), [], () => 0).name, 'Luca');
+  assert.equal(createFlightPartner(get('ICN'), [], () => 0).name, 'Mina');
+  assert.equal(createFlightPartner(get('IST'), [], () => 0).name, 'Deniz');
+});

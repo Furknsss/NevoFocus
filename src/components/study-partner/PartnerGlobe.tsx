@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Plane } from 'lucide-react';
+import { MapPin, Plane } from 'lucide-react';
 import * as THREE from 'three';
-import { cameraSweep, clamp01, greatCirclePoint, frameFlightProgress, globePixelRatio, PARTNER_SCAN_MS, smoothStep, unitFromPoint, type Airframe } from './flightMotion';
-import type { Point } from './worldCatalog';
+import { airportAtlasArc, airportAtlasPoint, cameraSweep, clamp01, greatCirclePoint, frameFlightProgress, globePixelRatio, PARTNER_SCAN_MS, smoothStep, unitFromPoint, type Airframe } from './flightMotion';
+import { countryLabel, type Airport, type Point } from './worldCatalog';
 
 const mapUrl = '/study-partner/world-v2.webp';
 let globeImage: Promise<HTMLImageElement> | undefined;
@@ -16,6 +16,10 @@ function loadGlobeImage() {
   }).catch((error) => { globeImage = undefined; throw error; });
 }
 export function warmGlobeImage() { void loadGlobeImage().catch(() => {}); }
+let pendingInsets: Promise<Record<string,string>> | undefined;
+function airportInsets() {
+  return pendingInsets ??= import('./airportInsets.json').then(m=>m.default).catch(()=>{pendingInsets=undefined;return {};});
+}
 const routeSteps = 100;
 const up = new THREE.Vector3(0, 1, 0);
 const front = new THREE.Vector3(0, 0, 1);
@@ -25,15 +29,40 @@ const arcRadius = (progress: number) => 1.041 + Math.sin(Math.PI * progress) * .
 const turnDelta = (from: number, to: number) => (((to - from + 180) % 360) + 360) % 360 - 180;
 const flatX = (lon: number) => (lon + 180) * 1000 / 360;
 const flatY = (lat: number) => (90 - lat) * 500 / 180;
-function flatArc(from: Point, to: Point) {
-  let prev = from.lon, lon = from.lon;
-  const polyline = Array.from({length: 51}, (_, i) => {
-    const p = greatCirclePoint(from, to, i / 50);
-    lon += turnDelta(prev, p.lon);
-    prev = p.lon;
-    return `${flatX(lon).toFixed(1)},${flatY(p.lat).toFixed(1)}`;
-  }).join(' ');
-  return polyline;
+export function AirportAtlas({ airport, origin, leg, selecting, round }: {
+  airport?: Airport; origin?: Airport; leg: 'origin' | 'arrival'; selecting: boolean; round: number;
+}) {
+  const [insets,setInsets]=useState<Record<string,string>>({});
+  const code=airport?.code;
+  useEffect(()=>{if(!code)return;let active=true;void airportInsets().then(detail=>{if(active)setInsets(detail);});return()=>{active=false;};},[code]);
+  const detail=code && insets[code];
+  const pin = airport && airportAtlasPoint(airport);
+  const start = origin && airportAtlasPoint(origin);
+  const arc = useMemo(() => airport && origin ? airportAtlasArc(origin, airport) : null, [airport, origin]);
+  return <div className="rf-picker" data-selecting={selecting} aria-label="Dünya havalimanları haritası">
+    <div className="rf-picker-bar">
+      <b>{airport ? leg === 'origin' ? '01 / KALKIŞ' : '02 / VARIŞ' : 'COĞRAFİ ROTA'}</b>
+      <span><i />{selecting ? 'Havalimanına kilitleniyor' : airport ? 'Konum doğrulandı' : 'Harita hazır'}</span>
+    </div>
+    <div className="rf-picker-map">
+      <img src={mapUrl} alt="" width="1000" height="500" fetchPriority="high" draggable={false} />
+      {arc && start && <svg viewBox="0 0 1000 500" preserveAspectRatio="none" aria-hidden="true">
+        {[-1000,0,1000].map(offset => <polyline key={offset} points={arc} transform={`translate(${offset} 0)`} vectorEffect="non-scaling-stroke" />)}
+        <circle cx={start.x * 1000} cy={start.y * 500} r={6} />
+      </svg>}
+      {detail && pin && <div className="rf-picker-inset" data-side={pin.x>.59 && pin.y<.56?'left':'right'} aria-label="Havalimanı kıyı yakın görünümü">
+        <svg viewBox="0 0 100 68" aria-hidden="true"><path d={detail}/></svg><b>{code} · YAKIN</b>
+      </div>}
+      {airport && pin && <div className="rf-picker-pin" key={`${round}/${leg}`} data-airport={airport.code}
+        style={{left:`${pin.x * 100}%`,top:`${pin.y * 100}%`}} aria-hidden="true">
+        <i /><span><MapPin size={30} strokeWidth={1.8} /></span>
+      </div>}
+    </div>
+    <div className="rf-picker-footer">
+      <span>{airport && !selecting ? `${airport.city}, ${countryLabel(airport.country)}` : 'DÜNYA · GERÇEK HAVALİMANLARI'}</span>
+      <b>{airport && !selecting ? airport.code : 'IATA'}</b>
+    </div>
+  </div>;
 }
 
 function makePlaneTexture() {
@@ -351,7 +380,7 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
     };
   }, []);
 
-  const flatLine = useMemo(() => !webglVisible && routeFrom ? flatArc(routeFrom, { lat, lon }) : '', [webglVisible, routeFrom, lat, lon]);
+  const flatLine = useMemo(() => !webglVisible && routeFrom ? airportAtlasArc(routeFrom, { lat, lon }) : '', [webglVisible, routeFrom, lat, lon]);
   const position = !webglVisible && routeFrom && airframe ? greatCirclePoint(routeFrom, { lat, lon }, airframe.progress) : null;
   const fallbackZoom = airframe?.state === 'arrived' ? 1.65 : 2.08;
   const fallbackLon = position && routeFrom ? routeFrom.lon + turnDelta(routeFrom.lon, position.lon) : 0;

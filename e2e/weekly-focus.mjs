@@ -21,10 +21,11 @@ try {
   await page.goto(base);
   const summary = page.getByRole('button', { name: /Bu hafta.*İstatistikleri aç/ });
   await summary.getByText('Henüz kayıt yok').waitFor();
-  await page.getByRole('button', { name: /Rastgele bir yere uç/ }).click();
+  await page.getByRole('button', { name: /Rastgele çalış/ }).click();
+  await page.getByRole('button', {name:/Uçak yolculuğu/}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Rota seç' }).click();
-  await dialog.locator('.sp-globe-fallback').waitFor();
+  await dialog.locator('.rf-picker-pin').waitFor({ state:'attached' });
   await dialog.getByRole('button', { name: 'Uçağa bin ve odaklan' }).click({ timeout: 20000 });
   await page.waitForTimeout(6200);
   await dialog.getByRole('button', { name: 'Kapat', exact: true }).click();

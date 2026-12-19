@@ -81,7 +81,7 @@ export interface FocusSession {
     fishCityReached: boolean;
     depthMeters: number;
   };
-  focusVariant?: 'partner' | 'random-flight';
+  focusVariant?: 'partner' | 'random-flight' | 'bus';
   endedEarly?: boolean;
   forestInfo?: {
     treeSpecies: string;
