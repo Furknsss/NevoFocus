@@ -182,7 +182,7 @@ export default function App() {
   const [auxiliaryActive, setAuxiliaryActive] = useState<AuxiliaryKind[]>([]);
   const auxiliaryOwner = isGuestMode ? 'guest' : currentUser?.uid || (!isAuthChecking ? profile.userId : '') || null;
   const regularFocusBusy = Boolean(isSessionActive || localMinimizedSession || cloudActiveSession);
-  const busOwner = isGuestMode ? 'guest' : !isAuthChecking ? currentUser?.uid ?? null : null;
+  const busOwner = auxiliaryOwner;
   const [busView, setBusView] = useState<{owner:string; resumeId?:string} | null>(null);
   const closeBus = useCallback(() => setBusView(null), []);
   const showBus = useCallback(() => { if (busOwner) setBusView({owner:busOwner}); }, [busOwner]);
