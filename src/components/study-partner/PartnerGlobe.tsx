@@ -1,0 +1,304 @@
+import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
+import { Plane } from 'lucide-react';
+import * as THREE from 'three';
+import { cameraSweep, clamp01, greatCirclePoint, PARTNER_SCAN_MS, smoothStep, unitFromPoint, type Airframe } from './flightMotion';
+import type { Point } from './worldCatalog';
+
+const mapUrl = '/study-partner/world.svg';
+const routeSteps = 100;
+const up = new THREE.Vector3(0, 1, 0);
+const front = new THREE.Vector3(0, 0, 1);
+const keyOffset = new THREE.Vector3(-1.8, 2.3, .55);
+const visualPoint = (point: Point, out: THREE.Vector3, radius = 1) => out.set(...unitFromPoint(point)).multiplyScalar(radius);
+const arcRadius = (progress: number) => 1.041 + Math.sin(Math.PI * progress) * .11;
+const turnDelta = (from: number, to: number) => (((to - from + 180) % 360) + 360) % 360 - 180;
+const flatX = (lon: number) => (lon + 180) * 1000 / 360;
+const flatY = (lat: number) => (90 - lat) * 500 / 180;
+function flatArc(from: Point, to: Point) {
+  let prev = from.lon, lon = from.lon;
+  const polyline = Array.from({length: 51}, (_, i) => {
+    const p = greatCirclePoint(from, to, i / 50);
+    lon += turnDelta(prev, p.lon);
+    prev = p.lon;
+    return `${flatX(lon).toFixed(1)},${flatY(p.lat).toFixed(1)}`;
+  }).join(' ');
+  return polyline;
+}
+
+function makePlaneTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const gradient = ctx.createLinearGradient(0, 30, 0, 170);
+  gradient.addColorStop(0, '#fff9ed'); gradient.addColorStop(1, '#f9bd91');
+  const silhouette = new Path2D('M96 22c7 0 11 12 12 24l2 35 54 37v16l-55-18v30l17 18v12l-30-9-30 9v-12l17-18v-30l-55 18v-16l54-37 2-35c1-12 5-24 12-24z');
+  ctx.shadowColor = '#ff9f6d'; ctx.shadowBlur = 22; ctx.fillStyle = gradient; ctx.fill(silhouette);
+  ctx.shadowBlur = 0; ctx.lineWidth = 3; ctx.strokeStyle = '#33192e'; ctx.stroke(silhouette);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airframe, scanMs = PARTNER_SCAN_MS, scanKey = 0 }:
+  Point & { reveal: boolean; routeFrom?: Point; idle?: boolean; airframe?: Airframe; scanMs?: number; scanKey?: string | number }) {
+  const host = useRef<HTMLDivElement>(null);
+  const options = useRef({ lat, lon, reveal, routeFrom, idle, airframe, scanMs, scanKey });
+  const wake = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    options.current = { lat, lon, reveal, routeFrom, idle, airframe, scanMs, scanKey };
+    wake.current?.();
+  }, [lat, lon, reveal, routeFrom, idle, airframe, scanMs, scanKey]);
+
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+    } catch {
+      return;
+    }
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 50);
+    camera.up.copy(up);
+    const scene = new THREE.Scene();
+    const sphere = new THREE.SphereGeometry(1, 64, 48);
+    const surface = new THREE.MeshPhongMaterial({ color: '#ffffff', specular: '#315fa7', shininess: 24 });
+    scene.add(new THREE.Mesh(sphere, surface), new THREE.AmbientLight('#b4d7ff', 1.16));
+    const key = new THREE.DirectionalLight('#e1eeff', 1.95);
+    scene.add(key, key.target);
+    const atmosphere = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
+      vertexShader: `
+        varying vec3 vNormal; varying vec3 vView;
+        void main() {
+          vec4 p = modelViewMatrix * vec4(position, 1.0);
+          vNormal = normalize(normalMatrix * normal); vView = normalize(-p.xyz);
+          gl_Position = projectionMatrix * p;
+        }`,
+      fragmentShader: `
+        varying vec3 vNormal; varying vec3 vView;
+        void main() {
+          float rim = pow(1.0 - max(0.0, dot(normalize(vNormal), normalize(vView))), 3.0);
+          gl_FragColor = vec4(0.18, 0.54, 1.0, rim * 0.68);
+        }`,
+    });
+    const halo = new THREE.Mesh(sphere, atmosphere);
+    halo.scale.setScalar(1.027);
+    scene.add(halo);
+    const markerGeometry = new THREE.SphereGeometry(.016, 16, 12);
+    const endMaterial = new THREE.MeshBasicMaterial({ color: '#ffca9e' });
+    const startMaterial = new THREE.MeshBasicMaterial({ color: '#a0e8ff' });
+    const marker = new THREE.Mesh(markerGeometry, endMaterial);
+    const departure = new THREE.Mesh(markerGeometry, startMaterial);
+    const pulseGeometry = new THREE.RingGeometry(.023, .028, 44);
+    const pulseMaterial = new THREE.MeshBasicMaterial({ color: '#ffd3a4', side: THREE.DoubleSide, transparent: true, depthWrite: false });
+    const pulse = new THREE.Mesh(pulseGeometry, pulseMaterial);
+
+    const routeGeometry = new THREE.BufferGeometry();
+    const pathMaterial = new THREE.LineBasicMaterial({ color: '#b8d5f7', transparent: true, opacity: .66 });
+    const routeLine = new THREE.Line(routeGeometry, pathMaterial);
+    const traveledGeometry = new THREE.BufferGeometry();
+    const traveledMaterial = new THREE.LineBasicMaterial({ color: '#ffd0a5' });
+    const traveled = new THREE.Line(traveledGeometry, traveledMaterial);
+    const planeTexture = makePlaneTexture();
+    const planeMaterial = new THREE.SpriteMaterial({ map: planeTexture, transparent: true, depthWrite: false, color: '#ffffff' });
+    const plane = new THREE.Sprite(planeMaterial);
+    plane.renderOrder = 5;
+    scene.add(marker, pulse, departure, routeLine, traveled, plane);
+
+    let signature = '', frame = 0, disposed = false, ready = false, revealAt = 0, airframeAt = 0;
+    let activeState: Airframe['state'] | undefined;
+    let followAt = 0;
+    const setupAt = performance.now();
+    let lastDraw = 0, cameraLon = options.current.lon + 46, cameraLat = options.current.lat * .51, radius = 4;
+    let drawnProgress = options.current.airframe?.progress ?? 0;
+    let observedScanKey: string | number | undefined;
+    let scanStarted = setupAt, scanOriginLon = cameraLon, scanOriginLat = cameraLat;
+    const ringPosition = new THREE.Vector3(), targetCamera = new THREE.Vector3(), viewAim = new THREE.Vector3();
+    const planeScreen = new THREE.Vector3(), nextScreen = new THREE.Vector3(), previousScreen = new THREE.Vector3();
+
+    const draw = (stamp: number) => {
+      frame = 0;
+      if (disposed || !ready || document.hidden) return;
+      if (lastDraw && stamp - lastDraw < 30) { schedule(); return; }
+      const dt = lastDraw ? Math.min(90, stamp - lastDraw) : 33;
+      lastDraw = stamp;
+      const target = options.current;
+      const from = target.routeFrom;
+      const { airframe } = target;
+      const elapsed = stamp - setupAt;
+      if (target.reveal && !revealAt) revealAt = stamp;
+      if (!target.reveal) revealAt = 0;
+      if (airframe?.state !== activeState) { activeState = airframe?.state; airframeAt = stamp; }
+      if (airframe && !followAt) followAt = stamp;
+      if (!airframe) followAt = 0;
+      const revealAge = revealAt ? stamp - revealAt : 0;
+      const modeAge = stamp - airframeAt;
+      const showRoute = !!from && target.reveal && (reduce.matches || !!airframe || revealAge > 460);
+      if (from && showRoute) {
+        const next = `${from.lat}/${from.lon}/${target.lat}/${target.lon}`;
+        if (signature !== next) {
+          const points = Array.from({ length: routeSteps + 1 }, (_, i) => {
+            const f = i / routeSteps;
+            return visualPoint(greatCirclePoint(from, target, f), new THREE.Vector3(), arcRadius(f));
+          });
+          routeGeometry.setFromPoints(points); routeGeometry.computeBoundingSphere();
+          traveledGeometry.setFromPoints(points); traveledGeometry.computeBoundingSphere();
+          visualPoint(from, departure.position, 1.036);
+          signature = next;
+        }
+      }
+      routeLine.visible = departure.visible = showRoute;
+      plane.visible = !!planeTexture && showRoute && !!airframe;
+      traveled.visible = plane.visible;
+      if (observedScanKey !== target.scanKey) {
+        observedScanKey = target.scanKey;
+        scanStarted = stamp;
+        scanOriginLon = cameraLon;
+        scanOriginLat = cameraLat;
+      }
+      let cameraPoint: Point = { lat: target.lat * .51, lon: target.lon + 46 };
+      let wantedRadius = 4.1;
+      if (!target.idle && !target.reveal && !reduce.matches) {
+        const sweepAge = stamp - scanStarted, step = smoothStep(sweepAge / target.scanMs);
+        cameraPoint = {
+          lat: scanOriginLat + (target.lat - scanOriginLat) * step + Math.sin(Math.PI * step) * 12,
+          lon: cameraSweep(scanOriginLon, target.lon, sweepAge, target.scanMs),
+        };
+        wantedRadius = 4.07;
+      } else if (target.reveal) {
+        cameraPoint = target;
+        wantedRadius = 3.5;
+      }
+      if (from && showRoute && !airframe) {
+        cameraPoint = greatCirclePoint(from, target, .51);
+        wantedRadius = 3.61;
+      }
+      if (from && showRoute && airframe) {
+        const desiredProgress = airframe.state === 'arrived' ? 1 : clamp01(airframe.progress);
+        if (airframe.state === 'airborne' && Math.abs(desiredProgress - drawnProgress) < .055 && !reduce.matches) {
+          drawnProgress += (desiredProgress - drawnProgress) * (1 - Math.exp(-dt / 150));
+        } else if (airframe.state === 'arrived' && modeAge < 1350 && !reduce.matches) {
+          drawnProgress += (1 - drawnProgress) * (1 - Math.exp(-dt / 140));
+        } else {
+          drawnProgress = desiredProgress;
+        }
+        const point = greatCirclePoint(from, target, drawnProgress);
+        cameraPoint = point;
+        // Bring the globe nearer once a flight starts; keep the same framing while paused.
+        wantedRadius = airframe.state === 'arrived' ? 2.47 : 2.31;
+        const lift = airframe.state === 'airborne' && drawnProgress < .015
+          ? smoothStep(modeAge / 2000) * .045 * (1 - drawnProgress / .015) : 0;
+        visualPoint(point, plane.position, arcRadius(drawnProgress) + .035 + lift);
+        const iconSize = airframe.state === 'arrived' ? .108 : .119;
+        plane.scale.setScalar(iconSize * Math.min(1.24, Math.max(1, 1 / camera.aspect)));
+        traveledGeometry.setDrawRange(0, Math.max(1, Math.floor(drawnProgress * routeSteps) + 1));
+      }
+      const fade = reduce.matches ? 1 : 1 - Math.exp(-dt / (target.reveal ? 290 : 95));
+      cameraLon += turnDelta(cameraLon, cameraPoint.lon) * fade;
+      cameraLat += (cameraPoint.lat - cameraLat) * fade;
+      radius += (wantedRadius - radius) * fade;
+      visualPoint({ lat: Math.max(-87, Math.min(87, cameraLat)), lon: cameraLon }, targetCamera, radius);
+      camera.position.copy(targetCamera);
+      viewAim.set(0, 0, 0);
+      if (airframe && from && showRoute) {
+        // Aim at the actual sprite, not a point ahead of the aircraft.
+        const blend = reduce.matches ? 1 : smoothStep((stamp - followAt) / 650);
+        viewAim.copy(plane.position).multiplyScalar(blend);
+      }
+      camera.lookAt(viewAim); camera.updateMatrixWorld();
+      key.position.copy(camera.position).add(keyOffset);
+
+      if (from && plane.visible) {
+        const advance = Math.min(1, drawnProgress + .006), behind = Math.max(0, drawnProgress - .006);
+        visualPoint(greatCirclePoint(from, target, advance), nextScreen, arcRadius(advance) + .035).project(camera);
+        visualPoint(greatCirclePoint(from, target, behind), previousScreen, arcRadius(behind) + .035).project(camera);
+        planeScreen.copy(plane.position).project(camera);
+        planeMaterial.rotation = Math.atan2((previousScreen.x - nextScreen.x) * camera.aspect, nextScreen.y - previousScreen.y);
+        plane.visible = Math.abs(planeScreen.x) < 1.19 && Math.abs(planeScreen.y) < 1.19;
+      }
+      visualPoint(target, marker.position, 1.037);
+      visualPoint(target, ringPosition);
+      pulse.position.copy(ringPosition).multiplyScalar(1.044);
+      pulse.quaternion.setFromUnitVectors(front, ringPosition);
+      const appear = target.reveal && (reduce.matches || revealAge > 140 || !!airframe);
+      marker.visible = appear;
+      const ringAge = airframe?.state === 'arrived' ? modeAge : revealAge;
+      pulse.visible = appear && (!airframe || airframe.state === 'arrived') && ringAge <= 2250;
+      const pulsePhase = reduce.matches ? .24 : (ringAge % 900) / 900;
+      pulse.scale.setScalar(1.2 + pulsePhase * 2.6);
+      pulseMaterial.opacity = .88 * (1 - pulsePhase);
+      renderer.render(scene, camera);
+      if (airframe) el.dataset.drawnProgress = drawnProgress.toFixed(5);
+      if ((!target.idle && !target.reveal) || (target.idle && elapsed < 700) ||
+          (target.reveal && !airframe && revealAge < 2450) ||
+          airframe?.state === 'airborne' || (airframe && modeAge < 2350)) schedule();
+    };
+    function schedule() { if (ready && !frame && !disposed && !document.hidden) frame = requestAnimationFrame(draw); }
+    wake.current = schedule;
+    const resize = () => {
+      const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+      schedule();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(el); resize();
+    document.addEventListener('visibilitychange', schedule);
+    const texture = new THREE.TextureLoader().load(mapUrl, (loaded) => {
+      if (disposed) { loaded.dispose(); return; }
+      loaded.colorSpace = THREE.SRGBColorSpace;
+      loaded.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      surface.map = loaded; surface.needsUpdate = true; ready = true;
+      el.appendChild(renderer.domElement); el.dataset.rendered = 'true'; schedule();
+    });
+    const onLost = () => { ready = false; delete el.dataset.rendered; renderer.domElement.remove(); };
+    renderer.domElement.addEventListener('webglcontextlost', onLost);
+    return () => {
+      disposed = true; wake.current = null; cancelAnimationFrame(frame); observer.disconnect();
+      document.removeEventListener('visibilitychange', schedule);
+      renderer.domElement.removeEventListener('webglcontextlost', onLost);
+      renderer.domElement.remove(); delete el.dataset.rendered; delete el.dataset.drawnProgress;
+      texture.dispose(); sphere.dispose(); surface.dispose(); atmosphere.dispose();
+      markerGeometry.dispose(); endMaterial.dispose(); startMaterial.dispose(); pulseGeometry.dispose(); pulseMaterial.dispose();
+      routeGeometry.dispose(); pathMaterial.dispose(); traveledGeometry.dispose(); traveledMaterial.dispose();
+      planeTexture?.dispose(); planeMaterial.dispose(); renderer.dispose();
+    };
+  }, []);
+
+  const flatLine = useMemo(() => routeFrom ? flatArc(routeFrom, { lat, lon }) : '', [routeFrom, lat, lon]);
+  const position = routeFrom && airframe ? greatCirclePoint(routeFrom, { lat, lon }, airframe.progress) : null;
+  const fallbackZoom = airframe?.state === 'arrived' ? 1.65 : 2.08;
+  const flatAngle = (() => {
+    if (!routeFrom || !airframe) return 0;
+    const a = greatCirclePoint(routeFrom, {lat, lon}, Math.max(0, airframe.progress - .005));
+    const b = greatCirclePoint(routeFrom, {lat, lon}, Math.min(1, airframe.progress + .005));
+    return Math.atan2(turnDelta(a.lon, b.lon), b.lat - a.lat) * 180 / Math.PI;
+  })();
+  return (
+    <div className="sp-globe" ref={host} aria-hidden="true">
+      <div className={`sp-globe-fallback ${reveal ? 'sp-globe-revealed' : idle ? 'sp-globe-idle' : ''}`}
+        style={{ '--city-x': `${50 + lon / 3.6}%`, '--city-y': `${50 - lat / 1.8}%`, '--scan-duration': `${scanMs}ms` } as CSSProperties} />
+      {position && routeFrom && <div className="rf-flat-map">
+        <div className="rf-flat-pan" style={{
+          '--flat-map-width': `${fallbackZoom * 100}%`, '--flat-map-height': `${fallbackZoom * 100}%`,
+          '--flat-map-left': `${50 - flatX(position.lon) / 10 * fallbackZoom}%`,
+          '--flat-map-top': `${50 - flatY(position.lat) / 5 * fallbackZoom}%`,
+        } as CSSProperties}>
+          {[-1, 0, 1].map(tile => <div className="rf-flat-tile" key={tile} style={{ left: `${tile * 100}%` }}>
+            <svg className="rf-flat-route" viewBox="0 0 1000 500" preserveAspectRatio="none">
+              {[-1000, 0, 1000].map(offset => <polyline key={offset} points={flatLine} transform={`translate(${offset} 0)`} />)}
+              <circle cx={flatX(routeFrom.lon)} cy={flatY(routeFrom.lat)} r="5" />
+              <circle cx={flatX(lon)} cy={flatY(lat)} r="5" data-destination="true" />
+            </svg>
+          </div>)}
+        </div>
+        <Plane className="rf-flat-aircraft" style={{ '--flat-heading': `${flatAngle - 45}deg` } as CSSProperties} size={26} />
+      </div>}
+    </div>
+  );
+}

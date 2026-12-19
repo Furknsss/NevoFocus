@@ -1,0 +1,70 @@
+.rf-dialog .sp-shell{background:radial-gradient(ellipse at 46% 3%,#2a365e80,transparent 60%),#0b101d}
+.rf-dialog .sp-header{background:#080e1ad4}
+.rf-dialog .sp-brand svg,.rf-dialog .sp-eyebrow{color:#ffc8a1}
+.rf-dialog .sp-eyebrow span{background:#ffd2af;box-shadow:0 0 13px #ff9e6c}
+.rf-orbit{position:relative;isolation:isolate;background:radial-gradient(ellipse at 50% 43%,#20568c62 0,#192f5f44 51%,transparent 78%)}
+.rf-orbit .sp-globe{height:clamp(142px,34dvh,300px)}
+.rf-orbit .sp-globe-fallback{width:min(59%,240px,26dvh)}
+.sp-globe-idle{animation:none}
+.rf-content{padding-top:10px}
+.rf-content h2{font-size:clamp(23px,5vw,38px);margin-bottom:15px}
+.rf-ticket{position:relative;border:1px solid #9fbae64c;border-radius:17px;overflow:hidden;background:linear-gradient(140deg,#202d46,#142136 64%,#17243a);box-shadow:0 12px 26px #03060b4d}
+.rf-ticket-top,.rf-ticket-bottom{display:flex;justify-content:space-between;align-items:center;gap:7px;padding:10px 14px}
+.rf-ticket-top{background:#96bdff10;letter-spacing:.16em;font-size:10px;font-weight:850;color:#d2e6fd}
+.rf-ticket-top svg{color:#ffbd91}
+.rf-route{display:grid;grid-template-columns:minmax(0,1fr) 40px minmax(0,1fr);gap:5px;padding:12px 14px 14px;align-items:center}
+.rf-stop{display:grid;align-content:start;gap:3px;min-width:0}
+.rf-stop:last-child{text-align:right}
+.rf-stop small{color:#a4b7d8;font-size:9px;letter-spacing:.18em;font-weight:800}
+.rf-stop b{font-size:clamp(23px,6vw,38px);line-height:1.1;letter-spacing:-.025em;color:#fff;white-space:nowrap}
+.rf-stop span{font-size:12px;line-height:1.25;color:#ecf3ff;font-weight:700;overflow-wrap:anywhere}
+.rf-stop em{font-style:normal;font-size:10px;line-height:1.25;color:#abbede;overflow-wrap:anywhere}
+.rf-ticket-line{position:relative;display:grid;place-items:center;color:#fcc39c}
+.rf-ticket-line::before{content:'';position:absolute;left:0;right:0;border-top:1px dashed #99bef769}
+.rf-ticket-line svg{position:relative;background:#1b2940;border-radius:5px;padding:1px;transform:rotate(40deg)}
+.rf-ticket-bottom{border-top:1px dashed #bacffd48;color:#cddffc;font-size:13px;font-variant-numeric:tabular-nums;font-weight:700}
+.rf-ticket-bottom span{display:flex;align-items:center;gap:6px}
+.rf-ticket-bottom svg{color:#ffc7a0;flex-shrink:0}
+.rf-bands{margin-top:14px}
+.rf-bands>div{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.rf-bands button{display:grid;gap:2px;min-height:41px;align-content:center;text-align:left;padding:5px 9px;background:#ffffff0a;color:#e9f2ff;border:1px solid #7da0d93b;border-radius:10px;font-size:11px;font-weight:760;cursor:pointer}
+.rf-bands button[aria-pressed=true]{border-color:#fac3a3;background:#ffc29b19;color:#ffddc8}
+.rf-bands button small{display:block;color:#adbfdd;font-size:9px;font-weight:500;white-space:nowrap}
+.rf-dialog .sp-primary{background:linear-gradient(100deg,#ffccac,#ffaf85);color:#361703;box-shadow:0 8px 27px #ffab8b28;margin-top:13px}
+.rf-content p{margin:9px 0 12px;font-size:12px}
+.rf-content .rf-estimate{margin-bottom:0}
+.rf-clock{text-align:center;margin-top:24px}
+.rf-progress span{background:linear-gradient(90deg,#e99872,#ffd5ab)}
+.rf-data{margin-top:11px;text-align:center;color:#9aaed0;font-size:10px}
+@media(max-width:420px){.rf-route{grid-template-columns:minmax(0,1fr) 29px minmax(0,1fr);gap:3px;padding-inline:11px}.rf-ticket-bottom{font-size:11px}}
+.rf-orbit{border-bottom:1px solid #7fa7dd18}
+.rf-orbit .sp-globe{height:clamp(158px,34dvh,310px)}
+.rf-orbit[data-flight-phase="flying"] .sp-globe,.rf-orbit[data-flight-phase="landed"] .sp-globe{height:clamp(155px,33dvh,300px)}
+.rf-globe-hud{position:absolute;z-index:2;bottom:10px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;pointer-events:none;color:#c6daf7;font-size:9px;font-weight:800;letter-spacing:.13em}
+.rf-globe-hud span{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid #b1d0ff27;border-radius:10px;background:#101b31cc;backdrop-filter:blur(6px)}
+.rf-globe-status i{width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:#ffd3a4;box-shadow:0 0 12px #ff9c69}
+.rf-orbit[data-flight-phase="landed"] .rf-globe-status i{background:#b4fddf;box-shadow:0 0 14px #b1ffe4;animation:rf-touchdown 1.45s ease-out 2}
+.rf-scan-track{position:absolute;bottom:0;margin:0;max-width:none;width:100%;opacity:.8}
+.rf-scan-track span{background:linear-gradient(90deg,transparent,#ffb289,#ffe4c7)}
+.rf-ticket[data-flight-phase="origin-found"] .rf-stop:first-child b,.rf-ticket[data-flight-phase="ticket"] .rf-stop:last-child b{animation:rf-reveal .52s cubic-bezier(.18,.76,.24,1) both}
+.rf-flat-map{position:absolute;inset:12% 7%;border-radius:18px;overflow:hidden;border:1px solid #a1c4f74a;background:#183d73}
+.rf-flat-pan{position:absolute;width:var(--flat-map-width);height:var(--flat-map-height);top:var(--flat-map-top);left:var(--flat-map-left)}
+.rf-flat-tile{position:absolute;inset-block:0;width:100%;background:radial-gradient(ellipse,#5488db14,#02112c61),url('/study-partner/world.svg') center/100% 100%}
+.rf-flat-aircraft{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(var(--flat-heading,36deg));color:#ffe4c8;filter:drop-shadow(0 0 5px #ff9f71)}
+.rf-flat-route{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.rf-flat-route polyline{fill:none;stroke:#ffdbb8;stroke-width:1.25;vector-effect:non-scaling-stroke}
+.rf-flat-route circle{fill:#a0e8ff;stroke:#0b233f;stroke-width:1;vector-effect:non-scaling-stroke}
+.rf-flat-route circle[data-destination]{fill:#ffcfaa}
+.sp-globe[data-rendered="true"] .rf-flat-map,.sp-globe:has(.rf-flat-map) .sp-globe-fallback{display:none}
+@keyframes rf-touchdown{0%{box-shadow:0 0 0 0 #b1ffe4a3}100%{box-shadow:0 0 0 8px #b1ffe400}}
+@keyframes rf-reveal{0%{opacity:.18;transform:translateY(4px);filter:blur(2px)}100%{opacity:1;transform:translateY(0);filter:blur(0)}}
+
+.rf-ticket-country{display:inline-flex;align-items:center;gap:4px;margin-block:2px;color:#ffd2ab!important;font-size:11px!important}
+.rf-ticket-country svg{flex:none}
+.rf-stop:last-child .rf-ticket-country{justify-content:flex-end}
+.rf-globe-endpoints{position:absolute;z-index:2;top:9px;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+.rf-globe-tag{flex:0 1 auto;max-width:43%;display:grid;gap:3px;padding:7px 9px;border:1px solid #b1d0ff28;border-radius:11px;background:#0b1528d9;backdrop-filter:blur(6px);overflow-wrap:anywhere}
+.rf-globe-tag span{font-size:8px;font-weight:800;letter-spacing:.12em;color:#bbd6f4}
+.rf-globe-tag strong{font-size:11px;font-weight:750;color:#f1f7ff;line-height:1.15}
+.rf-globe-tag:nth-child(2){text-align:right;border-color:#ffc69449}
+.rf-globe-tag:nth-child(2) span{color:#ffd1aa}
