@@ -76,22 +76,69 @@ const STORAGE_KEYS = {
   PEERS: 'fokus_peers_v4',
 };
 
+type HistoryKey = 'SESSIONS' | 'TASKS';
+type HistoryRecord = FocusSession | FocusTask;
+let historyOwner: string | null = null;
+
+export function historyStorageKey(base: string, owner = historyOwner): string {
+  return `${base}:${owner ? `account:${encodeURIComponent(owner)}` : 'guest'}`;
+}
+
+function readRows(key: string): HistoryRecord[] {
+  try {
+    const rows = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(rows) ? rows.filter(row => row && typeof row.id === 'string') : [];
+  } catch { return []; }
+}
+
+/** Migrate the old shared device cache without assigning history to the next login. */
+export function setHistoryOwner(owner: string | null) {
+  historyOwner = owner;
+  try {
+    const legacyUid = localStorage.getItem('fokus_user_uid') ||
+      JSON.parse(localStorage.getItem(STORAGE_KEYS.PROFILE) || '{}')?.userId || null;
+    for (const kind of ['SESSIONS', 'TASKS'] as const satisfies readonly HistoryKey[]) {
+      const legacyKey = STORAGE_KEYS[kind];
+      if (localStorage.getItem(legacyKey) === null) continue;
+      const groups = new Map<string, HistoryRecord[]>();
+      for (const row of readRows(legacyKey)) {
+        const uid = row.userId === 'guest' ? null : row.userId || legacyUid;
+        const key = historyStorageKey(legacyKey, uid);
+        const saved = groups.get(key) || [];
+        saved.push(row);
+        groups.set(key, saved);
+      }
+      for (const [key, rows] of groups) {
+        const merged = new Map([...rows, ...readRows(key)].map(row => [row.id, row]));
+        localStorage.setItem(key, JSON.stringify([...merged.values()]));
+      }
+      localStorage.removeItem(legacyKey);
+    }
+    for (const base of ['fokus_deleted_session_ids_v4', 'fokus_deleted_task_ids_v4']) {
+      const raw = localStorage.getItem(base);
+      if (raw === null) continue;
+      const key = historyStorageKey(base, legacyUid);
+      const oldIds = JSON.parse(raw);
+      const newIds = JSON.parse(localStorage.getItem(key) || '[]');
+      const ids = [...(Array.isArray(oldIds) ? oldIds : []), ...(Array.isArray(newIds) ? newIds : [])];
+      localStorage.setItem(key, JSON.stringify([...new Set(ids.filter(id => typeof id === 'string'))]));
+      localStorage.removeItem(base);
+    }
+  } catch {
+    // Leave any uncommitted legacy cache intact if storage is full or unavailable.
+  }
+}
+
 // Purged: No fake seed sessions exist! Clean production state.
 export function getStoredSessions(): FocusSession[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.SESSIONS);
-    if (!raw) return [];
-    return JSON.parse(raw);
-  } catch {
-    return [];
-  }
+  return readRows(historyStorageKey(STORAGE_KEYS.SESSIONS)) as FocusSession[];
 }
 
 export function saveSession(session: FocusSession): FocusSession[] {
   const current = getStoredSessions();
   const updated = [session, ...current.filter((s) => s.id !== session.id)];
   try {
-    localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(updated));
+    localStorage.setItem(historyStorageKey(STORAGE_KEYS.SESSIONS), JSON.stringify(updated));
   } catch (err) {
     console.error('Failed to save session to storage', err);
   }
@@ -100,7 +147,7 @@ export function saveSession(session: FocusSession): FocusSession[] {
 
 export function setAllStoredSessions(sessions: FocusSession[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(sessions));
+    localStorage.setItem(historyStorageKey(STORAGE_KEYS.SESSIONS), JSON.stringify(sessions));
   } catch (err) {
     console.error('Failed to save all sessions', err);
   }
@@ -108,20 +155,14 @@ export function setAllStoredSessions(sessions: FocusSession[]): void {
 
 // Purged: Clean default tasks (empty)
 export function getStoredTasks(): FocusTask[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.TASKS);
-    if (!raw) return [];
-    return JSON.parse(raw);
-  } catch {
-    return [];
-  }
+  return readRows(historyStorageKey(STORAGE_KEYS.TASKS)) as FocusTask[];
 }
 
 export function saveTask(task: FocusTask): FocusTask[] {
   const current = getStoredTasks();
   const updated = [task, ...current];
   try {
-    localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(updated));
+    localStorage.setItem(historyStorageKey(STORAGE_KEYS.TASKS), JSON.stringify(updated));
   } catch {
     // ignore
   }
@@ -130,7 +171,7 @@ export function saveTask(task: FocusTask): FocusTask[] {
 
 export function setAllStoredTasks(tasks: FocusTask[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(tasks));
+    localStorage.setItem(historyStorageKey(STORAGE_KEYS.TASKS), JSON.stringify(tasks));
   } catch {
     // ignore
   }
@@ -140,7 +181,7 @@ export function toggleTaskDone(taskId: string): FocusTask[] {
   const current = getStoredTasks();
   const updated = current.map((t) => (t.id === taskId ? { ...t, isCompleted: !t.isCompleted } : t));
   try {
-    localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(updated));
+    localStorage.setItem(historyStorageKey(STORAGE_KEYS.TASKS), JSON.stringify(updated));
   } catch {
     // ignore
   }
@@ -151,7 +192,7 @@ export function deleteTask(taskId: string): FocusTask[] {
   const current = getStoredTasks();
   const updated = current.filter((t) => t.id !== taskId);
   try {
-    localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(updated));
+    localStorage.setItem(historyStorageKey(STORAGE_KEYS.TASKS), JSON.stringify(updated));
   } catch {
     // ignore
   }

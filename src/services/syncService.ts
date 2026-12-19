@@ -1,8 +1,9 @@
 import { db, auth, safeSetDoc, handleFirestoreError, OperationType, parseNumericField } from '../firebase';
-import { doc, getDoc, getDocFromServer, collection, getDocs, getDocsFromServer } from 'firebase/firestore';
+import { arrayUnion, doc, getDoc, getDocFromServer, collection, getDocs, getDocsFromServer } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { FocusSession, FocusTask, UserProfile } from '../types';
 import {
+  historyStorageKey,
   getStoredSessions,
   setAllStoredSessions,
   getStoredTasks,
@@ -21,10 +22,44 @@ import {
   calculateRealStreak,
 } from '../utils/stats';
 
+import { mergeHistory } from '../utils/historyMerge';
+
 const LAST_SYNC_KEY = 'fokus_last_sync_timestamp';
 const DELETED_SESSIONS_KEY = 'fokus_deleted_session_ids_v4';
 const DELETED_TASKS_KEY = 'fokus_deleted_task_ids_v4';
 const FALLBACK_CLOUD_UID_KEY = 'fokus_cloud_backup_uid_v4';
+type DeleteCollection = 'sessions' | 'tasks';
+const pendingDeletionsKey = (uid: string, kind: DeleteCollection) =>
+  historyStorageKey(`nevo_pending_delete_${kind}`, uid);
+function pendingDeletions(uid: string, kind: DeleteCollection): Set<string> {
+  try {
+    const ids = JSON.parse(localStorage.getItem(pendingDeletionsKey(uid, kind)) || '[]');
+    return new Set(Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : []);
+  } catch { return new Set(); }
+}
+function setPendingDeletion(uid: string, kind: DeleteCollection, id: string, pending: boolean) {
+  try {
+    const ids = pendingDeletions(uid, kind);
+    if (pending) ids.add(id); else ids.delete(id);
+    localStorage.setItem(pendingDeletionsKey(uid, kind), JSON.stringify([...ids]));
+  } catch { /* The direct write still runs if device storage is unavailable. */ }
+}
+export async function deleteCloudHistoryRecord(uid: string, kind: DeleteCollection, id: string) {
+  if (auth.currentUser?.uid !== uid) return;
+  setPendingDeletion(uid, kind, id, true);
+  // Overwrite with a minimal tombstone: don't keep the deleted note or task in the document.
+  await safeSetDoc(doc(db, 'users', uid, kind, id), { id, deleted: true, updatedAt: Date.now() });
+  setPendingDeletion(uid, kind, id, false);
+}
+export function flushCloudHistoryDeletions(uid: string) {
+  if (auth.currentUser?.uid !== uid) return;
+  for (const kind of ['sessions', 'tasks'] as const) {
+    for (const id of pendingDeletions(uid, kind)) {
+      void deleteCloudHistoryRecord(uid, kind, id).catch(() => {});
+    }
+  }
+}
+
 
 export interface SyncResult {
   success: boolean;
@@ -36,7 +71,7 @@ export interface SyncResult {
 
 export function getLastSyncTime(): number | null {
   try {
-    const raw = localStorage.getItem(LAST_SYNC_KEY);
+    const raw = localStorage.getItem(historyStorageKey(LAST_SYNC_KEY));
     return raw ? parseInt(raw, 10) : null;
   } catch {
     return null;
@@ -45,7 +80,7 @@ export function getLastSyncTime(): number | null {
 
 export function setLastSyncTime(timestamp: number): void {
   try {
-    localStorage.setItem(LAST_SYNC_KEY, timestamp.toString());
+    localStorage.setItem(historyStorageKey(LAST_SYNC_KEY), timestamp.toString());
   } catch {
     // ignore
   }
@@ -53,7 +88,7 @@ export function setLastSyncTime(timestamp: number): void {
 
 export function getDeletedSessionIds(): string[] {
   try {
-    const raw = localStorage.getItem(DELETED_SESSIONS_KEY);
+    const raw = localStorage.getItem(historyStorageKey(DELETED_SESSIONS_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -66,7 +101,7 @@ export function markSessionDeletedId(sessionId: string): void {
   try {
     const current = new Set(getDeletedSessionIds());
     current.add(sessionId);
-    localStorage.setItem(DELETED_SESSIONS_KEY, JSON.stringify(Array.from(current)));
+    localStorage.setItem(historyStorageKey(DELETED_SESSIONS_KEY), JSON.stringify(Array.from(current)));
   } catch {
     // ignore
   }
@@ -74,7 +109,7 @@ export function markSessionDeletedId(sessionId: string): void {
 
 export function getDeletedTaskIds(): string[] {
   try {
-    const raw = localStorage.getItem(DELETED_TASKS_KEY);
+    const raw = localStorage.getItem(historyStorageKey(DELETED_TASKS_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -87,7 +122,7 @@ export function markTaskDeletedId(taskId: string): void {
   try {
     const current = new Set(getDeletedTaskIds());
     current.add(taskId);
-    localStorage.setItem(DELETED_TASKS_KEY, JSON.stringify(Array.from(current)));
+    localStorage.setItem(historyStorageKey(DELETED_TASKS_KEY), JSON.stringify(Array.from(current)));
   } catch {
     // ignore
   }
@@ -139,7 +174,7 @@ export function resolveSyncIdentity(user?: User | null, profile?: UserProfile): 
   return { uid, email };
 }
 
-async function fetchDocFresh(docRef: any): Promise<{ exists: () => boolean; id: string; data: () => Record<string, any> | undefined }> {
+async function fetchDocFresh(docRef: any): Promise<{ exists: () => boolean; id: string; data: () => Record<string, any> | undefined; metadata: { fromCache: boolean } }> {
   try {
     return (await getDocFromServer(docRef)) as any;
   } catch {
@@ -147,7 +182,7 @@ async function fetchDocFresh(docRef: any): Promise<{ exists: () => boolean; id: 
   }
 }
 
-async function fetchDocsFresh(colRef: any): Promise<{ forEach: (cb: (docSnap: any) => void) => void }> {
+async function fetchDocsFresh(colRef: any): Promise<{ forEach: (cb: (docSnap: any) => void) => void; metadata: { fromCache: boolean } }> {
   try {
     return (await getDocsFromServer(colRef)) as any;
   } catch {
@@ -294,8 +329,8 @@ export async function syncAllToFirestore(
       totalFocusHours: Math.max(computedTotalHours, currentProfile.totalFocusHours || 0),
       streakDays: Math.max(computedStreak, currentProfile.currentStreakDays || 0),
       currentStreakDays: Math.max(computedStreak, currentProfile.currentStreakDays || 0),
-      deletedSessionIds: Array.from(deletedSessionSet),
-      deletedTaskIds: Array.from(deletedTaskSet),
+      ...(deletedSessionSet.size ? { deletedSessionIds: arrayUnion(...deletedSessionSet) } : {}),
+      ...(deletedTaskSet.size ? { deletedTaskIds: arrayUnion(...deletedTaskSet) } : {}),
       isOnline: true,
       lastActiveAt: Date.now(),
       lastSyncAt: Date.now(),
@@ -317,7 +352,6 @@ export async function syncAllToFirestore(
             {
               ...session,
               userId: uid,
-              deleted: false,
               syncedAt: Date.now(),
             },
             { merge: true }
@@ -338,7 +372,6 @@ export async function syncAllToFirestore(
             {
               ...task,
               userId: uid,
-              deleted: false,
               syncedAt: Date.now(),
             },
             { merge: true }
@@ -347,10 +380,9 @@ export async function syncAllToFirestore(
       );
     }
 
-    // 4. Write cross-device backup envelopes so tablet/phone/PC always find the backup
-    // even if logged in via a different provider (Google vs Email) or before auth popup
-    // The account-scoped collections are the source of truth. Never copy
-    // individual session or task data into the legacy shared test documents.
+    if (auth.currentUser?.uid !== uid) return {
+      success: false, sessionsUploaded: 0, tasksUploaded: 0, timestamp: Date.now(),
+    };
     const now = Date.now();
     setLastSyncTime(now);
 
@@ -373,7 +405,7 @@ export async function syncAllToFirestore(
   }
 }
 
-function normalizeCloudSession(s: any, fallbackId?: string): FocusSession | null {
+export function normalizeCloudSession(s: any, fallbackId?: string): FocusSession | null {
   if (!s || typeof s !== 'object') return null;
   const id = s.id || fallbackId;
   if (!id) return null;
@@ -394,7 +426,7 @@ function normalizeCloudSession(s: any, fallbackId?: string): FocusSession | null
   } as FocusSession;
 }
 
-function normalizeCloudTask(t: any, fallbackId?: string): FocusTask | null {
+export function normalizeCloudTask(t: any, fallbackId?: string): FocusTask | null {
   if (!t || typeof t !== 'object') return null;
   const id = t.id || fallbackId;
   if (!id) return null;
@@ -490,6 +522,7 @@ export async function restoreAllFromFirestore(
       }
     };
 
+    let primaryRead = false;
     const pullUserSubcollections = async (targetUid: string) => {
       if (!targetUid) return;
       try {
@@ -499,6 +532,7 @@ export async function restoreAllFromFirestore(
           fetchDocsFresh(collection(db, 'users', targetUid, 'tasks')),
         ]);
 
+        if (targetUid === uid) primaryRead = !userSnap.metadata.fromCache && !sessionsSnap.metadata.fromCache && !tasksSnap.metadata.fromCache;
         if (userSnap.exists()) {
           absorbBackupEnvelope(userSnap.data() as Record<string, any>);
         }
@@ -569,54 +603,32 @@ export async function restoreAllFromFirestore(
       success: false, sessions: [], tasks: [], message: 'Hesap değişti, geri yükleme durduruldu.',
     };
     // Persist deleted IDs locally
+    if (auth.currentUser?.uid !== uid) return {
+      success: false, sessions: [], tasks: [], message: 'Hesap değişti; eşitleme durduruldu.',
+    };
+
+    if (!primaryRead) return {
+      success: false, sessions: getStoredSessions(), tasks: getStoredTasks(),
+      message: 'Buluta ulaşılamadı; cihazındaki kayıtlar korundu.',
+    };
+
     try {
       if (deletedSessionIds.size > 0) {
-        localStorage.setItem(DELETED_SESSIONS_KEY, JSON.stringify(Array.from(deletedSessionIds)));
+        localStorage.setItem(historyStorageKey(DELETED_SESSIONS_KEY), JSON.stringify(Array.from(deletedSessionIds)));
       }
       if (deletedTaskIds.size > 0) {
-        localStorage.setItem(DELETED_TASKS_KEY, JSON.stringify(Array.from(deletedTaskIds)));
+        localStorage.setItem(historyStorageKey(DELETED_TASKS_KEY), JSON.stringify(Array.from(deletedTaskIds)));
       }
     } catch {
       // ignore
     }
 
-    // 5. Merge Sessions (local + cloud, deduplicated by ID, latest timestamp first)
-    const localSessions = getStoredSessions();
-    const sessionMap = new Map<string, FocusSession>();
-    for (const s of localSessions) {
-      if (s && s.id && !deletedSessionIds.has(s.id)) sessionMap.set(s.id, s);
-    }
-    for (const s of cloudSessions) {
-      if (s && s.id && !deletedSessionIds.has(s.id)) sessionMap.set(s.id, s);
-    }
-    const mergedSessions = Array.from(sessionMap.values()).sort(
-      (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
-    );
+    // Auth may have changed while awaiting Firestore. Never write into a different local account.
+    const mergedSessions = mergeHistory(getStoredSessions(), cloudSessions.map(s => ({ ...s, userId: uid })),
+      deletedSessionIds, s => s.timestamp || 0);
+    const mergedTasks = mergeHistory(getStoredTasks(), cloudTasks.map(t => ({ ...t, userId: uid })),
+      deletedTaskIds, t => t.createdAt || 0);
     setAllStoredSessions(mergedSessions);
-
-    // 6. Merge Tasks (local + cloud, keeping latest completion state)
-    const localTasks = getStoredTasks();
-    const taskMap = new Map<string, FocusTask>();
-    for (const t of localTasks) {
-      if (t && t.id && !deletedTaskIds.has(t.id)) taskMap.set(t.id, t);
-    }
-    for (const t of cloudTasks) {
-      if (t && t.id && !deletedTaskIds.has(t.id)) {
-        const existing = taskMap.get(t.id);
-        if (!existing) {
-          taskMap.set(t.id, t);
-        } else {
-          taskMap.set(t.id, {
-            ...existing,
-            ...t,
-            isCompleted: Boolean(existing.isCompleted || t.isCompleted),
-          });
-        }
-      }
-    }
-    const mergedTasks = Array.from(taskMap.values()).sort(
-      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
-    );
     setAllStoredTasks(mergedTasks);
 
     // 7. Update Profile cleanly and recalculate stats from mergedSessions
@@ -768,7 +780,7 @@ export async function importLocalBackup(
     }
     for (const s of importedSessions) {
       const norm = normalizeCloudSession(s);
-      if (norm) sessionMap.set(norm.id, norm);
+      if (norm && !getDeletedSessionIds().includes(norm.id)) sessionMap.set(norm.id, { ...norm, userId: user?.uid || 'guest' });
     }
     const mergedSessions = Array.from(sessionMap.values()).sort(
       (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
@@ -783,7 +795,7 @@ export async function importLocalBackup(
     }
     for (const t of importedTasks) {
       const norm = normalizeCloudTask(t);
-      if (norm) taskMap.set(norm.id, norm);
+      if (norm && !getDeletedTaskIds().includes(norm.id)) taskMap.set(norm.id, { ...norm, userId: user?.uid || 'guest' });
     }
     const mergedTasks = Array.from(taskMap.values()).sort(
       (a, b) => (b.createdAt || 0) - (a.createdAt || 0)

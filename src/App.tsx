@@ -21,6 +21,8 @@ import {
   deleteTask,
   setAllStoredSessions,
   setAllStoredTasks,
+  setHistoryOwner,
+  historyStorageKey,
 } from './utils/storage';
 import {
   calculateRealStreak,
@@ -52,8 +54,12 @@ import {
   markTaskDeletedId,
   getDeletedSessionIds,
   getDeletedTaskIds,
-  resolveSyncIdentity,
+  normalizeCloudSession,
+  normalizeCloudTask,
+  deleteCloudHistoryRecord,
+  flushCloudHistoryDeletions,
 } from './services/syncService';
+import { mergeHistory } from './utils/historyMerge';
 import { spotifyService } from './services/spotifyService';
 import { onAuthStateChanged, type User, signOut } from 'firebase/auth';
 import {
@@ -65,7 +71,6 @@ import {
   updateDoc,
   query,
   where,
-  deleteDoc,
 } from 'firebase/firestore';
 
 import { Header } from './components/Header';
@@ -359,9 +364,16 @@ export default function App() {
       stopCloudListeners();
       stopCloudListeners = () => {};
       const isCurrent = () => version === generation && auth.currentUser?.uid === user?.uid;
+      setHistoryOwner(user?.uid ?? null);
       setCurrentUser(user);
+      setSessions(getStoredSessions());
+      setTasks(getStoredTasks());
+      setSelectedTask(null);
+      setCloudActiveSession(null);
 
       if (user) {
+        setIsGuestMode(false);
+        flushCloudHistoryDeletions(user.uid);
         // Immediately sync local profile with Google auth data so name and PP appear instantly without waiting or page refresh
         const userPhoto = user.photoURL || '';
         const userDisplayName = user.displayName || user.email?.split('@')[0] || 'Öğrenci';
@@ -474,15 +486,10 @@ export default function App() {
             if (restoreResult.profile) {
               setProfile(restoreResult.profile);
             }
+            // Attach listeners promptly; a Firebase write can wait for the network.
+            void syncAllToFirestore(user, restoreResult.sessions, restoreResult.tasks,
+              restoreResult.profile || getStoredProfile()).catch(() => {});
           }
-
-          // 3. Upload merged sessions and tasks to Firestore
-          await syncAllToFirestore(
-            user,
-            restoreResult.sessions,
-            restoreResult.tasks,
-            restoreResult.profile || getStoredProfile()
-          );
         } catch (err) {
           console.warn('User profile sync notice:', err);
         }
@@ -495,31 +502,21 @@ export default function App() {
           (snapshot) => {
             if (!isCurrent()) return;
             const cloudSessions: FocusSession[] = [];
-            const deletedSessionIds = new Set<string>();
+            const deletedSessionIds = new Set(getDeletedSessionIds());
             snapshot.forEach((d) => {
-              const data = d.data() as FocusSession & { deleted?: boolean };
-              if (data && data.deleted && (data.id || d.id)) {
-                deletedSessionIds.add(data.id || d.id);
-                return;
-              }
-              if (data && data.id) {
-                cloudSessions.push(data);
+              const data = d.data();
+              if (data.deleted) {
+                const id = data.id || d.id;
+                if (!deletedSessionIds.has(id)) markSessionDeletedId(id);
+                deletedSessionIds.add(id);
+              } else {
+                const record = normalizeCloudSession(data, d.id);
+                if (record) cloudSessions.push({ ...record, userId: user.uid });
               }
             });
-            if (cloudSessions.length > 0 || deletedSessionIds.size > 0) {
-              // Cihazlar arası eksiksiz birleştirme: Bir cihazda olan seans diğerinde asla kaybolmaz!
-              const local = getStoredSessions();
-              const map = new Map<string, FocusSession>();
-              for (const s of local) {
-                if (s.id && !deletedSessionIds.has(s.id)) map.set(s.id, s);
-              }
-              for (const s of cloudSessions) {
-                if (s.id && !deletedSessionIds.has(s.id)) map.set(s.id, s);
-              }
-              const merged = Array.from(map.values()).sort((a, b) => b.timestamp - a.timestamp);
-              setSessions(merged);
-              setAllStoredSessions(merged);
-            }
+            const merged = mergeHistory(getStoredSessions(), cloudSessions, deletedSessionIds, s => s.timestamp);
+            setAllStoredSessions(merged);
+            setSessions(merged);
           },
           (err) => {
             handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/sessions`);
@@ -533,28 +530,21 @@ export default function App() {
           (snapshot) => {
             if (!isCurrent()) return;
             const cloudTasks: FocusTask[] = [];
-            const deletedTaskIds = new Set<string>();
+            const deletedTaskIds = new Set(getDeletedTaskIds());
             snapshot.forEach((d) => {
-              const data = d.data() as FocusTask & { deleted?: boolean };
-              if (data && data.deleted && (data.id || d.id)) {
-                deletedTaskIds.add(data.id || d.id);
-                return;
-              }
-              if (data && data.id && !data.deleted) {
-                cloudTasks.push(data);
+              const data = d.data();
+              if (data.deleted) {
+                const id = data.id || d.id;
+                if (!deletedTaskIds.has(id)) markTaskDeletedId(id);
+                deletedTaskIds.add(id);
+              } else {
+                const record = normalizeCloudTask(data, d.id);
+                if (record) cloudTasks.push({ ...record, userId: user.uid });
               }
             });
-            const local = getStoredTasks();
-            const map = new Map<string, FocusTask>();
-            for (const t of local) {
-              if (t.id && !deletedTaskIds.has(t.id)) map.set(t.id, t);
-            }
-            for (const t of cloudTasks) {
-              if (t.id && !deletedTaskIds.has(t.id)) map.set(t.id, t);
-            }
-            const mergedTasks = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-            setTasks(mergedTasks);
-            setAllStoredTasks(mergedTasks);
+            const merged = mergeHistory(getStoredTasks(), cloudTasks, deletedTaskIds, t => t.createdAt || 0);
+            setAllStoredTasks(merged);
+            setTasks(merged);
           },
           (err) => {
             handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/tasks`);
@@ -693,8 +683,13 @@ export default function App() {
       setIsAuthChecking(false);
     });
 
+    const retryDeletes = () => {
+      if (auth.currentUser) flushCloudHistoryDeletions(auth.currentUser.uid);
+    };
+    window.addEventListener('online', retryDeletes);
     return () => {
       generation++;
+      window.removeEventListener('online', retryDeletes);
       stopCloudListeners();
       unsubscribe();
     };
@@ -946,7 +941,7 @@ export default function App() {
     if (!account) return;
     const sessionRef = doc(db, 'users', account.uid, 'sessions', finalSession.id);
     void safeSetDoc(sessionRef, { ...finalSession, note: finalSession.note || '', taskId: finalSession.taskId || null,
-      deleted: false, syncedAt: Date.now() }, { merge: true }).catch(() => {});
+      syncedAt: Date.now() }, { merge: true }).catch(() => {});
     void syncAllToFirestore(account, updated, latestTasks, updatedProfile).then(res => {
       if (!res.success) return;
       setCloudBackupToast('Odak seansı buluta yedeklendi ☁️');
@@ -982,7 +977,8 @@ export default function App() {
     };
     const onStorage = (event: StorageEvent) => {
       if (isAuxiliaryStorageKey(event.key)) refresh();
-      if (event.key === 'fokus_sessions_v4') setSessions(getStoredSessions());
+      if (event.key === historyStorageKey('fokus_sessions_v4')) setSessions(getStoredSessions());
+      if (event.key === historyStorageKey('fokus_tasks_v4')) setTasks(getStoredTasks());
     };
     window.addEventListener(AUXILIARY_CHANGED, refresh);
     window.addEventListener('storage', onStorage);
@@ -1061,16 +1057,10 @@ export default function App() {
     });
     setProfile(updatedProfile);
 
-    const effectiveUser = currentUser || auth.currentUser;
-    const { uid: effectiveUid } = resolveSyncIdentity(effectiveUser, updatedProfile);
-    if (effectiveUid) {
-      try {
-        const sessRef = doc(db, 'users', effectiveUid, 'sessions', sessionId);
-        await safeSetDoc(sessRef, { id: sessionId, deleted: true, updatedAt: Date.now() }, { merge: true }).catch(() => {});
-        await deleteDoc(sessRef).catch(() => {});
-      } catch (err) {
-        console.warn('Error deleting session from Firestore:', err);
-      }
+    const effectiveUser = auth.currentUser;
+    if (effectiveUser) {
+      // Retain a small tombstone so an offline device cannot re-upload this record.
+      void deleteCloudHistoryRecord(effectiveUser.uid, 'sessions', sessionId).catch(() => {});
     }
 
     syncAllToFirestore(effectiveUser, updated, tasks, updatedProfile, {
@@ -1151,41 +1141,7 @@ export default function App() {
         },
       };
 
-      const updatedSessions = saveSession(manualSession);
-      setSessions(updatedSessions);
-
-      if (currentUser) {
-        try {
-          const sessionDocRef = doc(db, 'users', currentUser.uid, 'sessions', manualSession.id);
-          await safeSetDoc(sessionDocRef, manualSession);
-
-          // Update user cloud stats
-          const userDocRef = doc(db, 'users', currentUser.uid);
-          const nextToday = todayMinutes + manualDurationMinutes;
-          const nextTotalMins = Math.round(realTotalHours * 60 + manualDurationMinutes);
-          await safeSetDoc(
-            userDocRef,
-            {
-              todayDateString: getLocalDateString(new Date()),
-              baseTodayMinutes: nextToday,
-              todayTotalMinutes: nextToday,
-              totalFocusMinutes: nextTotalMins,
-              totalFocusHours: Math.round((nextTotalMins / 60) * 10) / 10,
-              streakDays: calculateRealStreak([manualSession, ...sessions], profile),
-              lastActiveAt: Date.now(),
-            },
-            { merge: true }
-          );
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, `users/${currentUser.uid}/sessions/${manualSession.id}`);
-        }
-      }
-
-      const updatedProfile = updateStoredProfile({
-        totalFocusHours: calculateTotalFocusHours([manualSession, ...sessions]),
-        currentStreakDays: calculateRealStreak([manualSession, ...sessions], profile),
-      });
-      setProfile(updatedProfile);
+      recordFocusSession(manualSession);
     }
   };
 
@@ -1195,16 +1151,10 @@ export default function App() {
     const updated = deleteTask(taskId);
     setTasks(updated);
 
-    const effectiveUser = currentUser || auth.currentUser;
-    const { uid: effectiveUid } = resolveSyncIdentity(effectiveUser, profile);
-    if (effectiveUid) {
-      try {
-        const taskDocRef = doc(db, 'users', effectiveUid, 'tasks', taskId);
-        await safeSetDoc(taskDocRef, { id: taskId, deleted: true, updatedAt: Date.now() }, { merge: true }).catch(() => {});
-        await deleteDoc(taskDocRef).catch(() => {});
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `users/${effectiveUid}/tasks/${taskId}`);
-      }
+    const effectiveUser = auth.currentUser;
+    if (effectiveUser) {
+      // Retain a small tombstone so an offline device cannot re-upload this record.
+      void deleteCloudHistoryRecord(effectiveUser.uid, 'tasks', taskId).catch(() => {});
     }
 
     syncAllToFirestore(effectiveUser, sessions, updated, profile, {
@@ -1557,6 +1507,8 @@ export default function App() {
             {currentTab === 'focus' && (
               <DedicatedModeScreen
                 mode={currentActiveMode}
+                sessions={sessions}
+                onOpenStats={() => handleSelectTab('stats')}
                 subjects={subjects}
                 selectedSubject={selectedSubject || subjects[0]}
                 onSelectSubject={setSelectedSubject}

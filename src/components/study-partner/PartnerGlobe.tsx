@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Plane } from 'lucide-react';
 import * as THREE from 'three';
 import { cameraSweep, clamp01, greatCirclePoint, frameFlightProgress, globePixelRatio, PARTNER_SCAN_MS, smoothStep, unitFromPoint, type Airframe } from './flightMotion';
@@ -53,6 +53,7 @@ function makePlaneTexture() {
 
 export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airframe, scanMs = PARTNER_SCAN_MS, scanKey = 0, onVisualReady }:
   Point & { reveal: boolean; routeFrom?: Point; idle?: boolean; airframe?: Airframe; scanMs?: number; scanKey?: string | number; onVisualReady?: () => void }) {
+  const [webglVisible, setWebglVisible] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const options = useRef({ lat, lon, reveal, routeFrom, idle, airframe, scanMs, scanKey });
   const wake = useRef<(() => void) | null>(null);
@@ -280,7 +281,10 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
       pulse.scale.setScalar(1.2 + pulsePhase * 2.6);
       pulseMaterial.opacity = .88 * (1 - pulsePhase);
       renderer.render(scene, camera);
-      if (el.dataset.rendered !== 'true') el.dataset.rendered = 'true';
+      if (el.dataset.rendered !== 'true') {
+        el.dataset.rendered = 'true';
+        setWebglVisible(true);
+      }
       present();
       if (airframe) {
         const displayed = drawnProgress.toFixed(5);
@@ -302,7 +306,15 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
     };
     const observer = new ResizeObserver(resize);
     observer.observe(el); resize();
-    document.addEventListener('visibilitychange', schedule);
+    const onVisibility = () => {
+      // Background throttling is not a signal that this GPU needs a lower texture resolution.
+      lastFrame = 0;
+      slowFrames = 0;
+      if (document.hidden) { cancelAnimationFrame(frame); frame = 0; }
+      else schedule();
+    };
+    reduce.addEventListener('change', schedule);
+    document.addEventListener('visibilitychange', onVisibility);
     let texture: THREE.Texture | undefined;
     let lost = false;
     void loadGlobeImage().then((image) => {
@@ -320,6 +332,7 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
     }).catch(() => { if (!disposed) present(); });
     const onLost = () => {
       lost = true; ready = false;
+      setWebglVisible(false);
       delete el.dataset.rendered;
       delete el.dataset.drawnProgress;
       renderer.domElement.remove();
@@ -328,7 +341,7 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
     renderer.domElement.addEventListener('webglcontextlost', onLost);
     return () => {
       disposed = true; wake.current = null; clearTimeout(fallbackLimit); cancelAnimationFrame(frame); observer.disconnect();
-      document.removeEventListener('visibilitychange', schedule);
+      document.removeEventListener('visibilitychange', onVisibility); reduce.removeEventListener('change', schedule);
       renderer.domElement.removeEventListener('webglcontextlost', onLost);
       renderer.domElement.remove(); delete el.dataset.rendered; delete el.dataset.drawnProgress;
       texture?.dispose(); sphere.dispose(); surface.dispose(); atmosphere.dispose();
@@ -338,12 +351,12 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
     };
   }, []);
 
-  const flatLine = useMemo(() => routeFrom ? flatArc(routeFrom, { lat, lon }) : '', [routeFrom, lat, lon]);
-  const position = routeFrom && airframe ? greatCirclePoint(routeFrom, { lat, lon }, airframe.progress) : null;
+  const flatLine = useMemo(() => !webglVisible && routeFrom ? flatArc(routeFrom, { lat, lon }) : '', [webglVisible, routeFrom, lat, lon]);
+  const position = !webglVisible && routeFrom && airframe ? greatCirclePoint(routeFrom, { lat, lon }, airframe.progress) : null;
   const fallbackZoom = airframe?.state === 'arrived' ? 1.65 : 2.08;
   const fallbackLon = position && routeFrom ? routeFrom.lon + turnDelta(routeFrom.lon, position.lon) : 0;
   const flatAngle = (() => {
-    if (!routeFrom || !airframe) return 0;
+    if (webglVisible || !routeFrom || !airframe) return 0;
     const a = greatCirclePoint(routeFrom, {lat, lon}, Math.max(0, airframe.progress - .005));
     const b = greatCirclePoint(routeFrom, {lat, lon}, Math.min(1, airframe.progress + .005));
     return Math.atan2(turnDelta(a.lon, b.lon), b.lat - a.lat) * 180 / Math.PI;

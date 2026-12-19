@@ -26,6 +26,7 @@ import { ActiveDiveCanvas } from './visuals/ActiveDiveCanvas';
 import { ActiveForestCanvas } from './visuals/ActiveForestCanvas';
 import { BoardingPassCard } from './flight/BoardingPassCard';
 import { soundEngine } from '../utils/audio';
+import { WeeklyFocusCard } from './WeeklyFocusCard';
 import type { AuxiliaryKind } from '../utils/focusSessionRecord';
 
 const StudyPartnerDialog = lazy(() => import('./study-partner/StudyPartnerDialog'));
@@ -33,6 +34,8 @@ const RandomFlightDialog = lazy(() => import('./study-partner/RandomFlightDialog
 
 interface DedicatedModeScreenProps {
   mode: FocusModeType;
+  sessions: FocusSession[];
+  onOpenStats: () => void;
   subjects: SubjectItem[];
   selectedSubject: SubjectItem;
   onSelectSubject: (s: SubjectItem) => void;
@@ -60,6 +63,7 @@ interface DedicatedModeScreenProps {
 
 export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
   mode,
+  sessions, onOpenStats,
   subjects,
   selectedSubject,
   onSelectSubject,
@@ -674,6 +678,7 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
             <ArrowRight aria-hidden="true" className="relative size-5 shrink-0 text-orange-100 transition group-hover:translate-x-1 motion-reduce:transition-none" />
           </button>
 
+          <WeeklyFocusCard sessions={sessions} onStats={onOpenStats} />
         </div>
       )}
       {auxiliaryOwner && !regularFocusBusy && partnerOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Ortak masa hazırlanıyor…</p>}>

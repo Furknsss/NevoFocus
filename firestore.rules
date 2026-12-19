@@ -26,12 +26,12 @@ service cloud.firestore {
 
       // Private user sessions
       match /sessions/{sessionId} {
-        allow read, write: if true;
+        allow read, write: if isOwner(userId);
       }
 
       // Private user tasks
       match /tasks/{taskId} {
-        allow read, write: if true;
+        allow read, write: if isOwner(userId);
       }
 
       // Live Cheer notifications
@@ -41,7 +41,7 @@ service cloud.firestore {
 
       // Live Active Focus Session (cross-device sync tablet <-> phone)
       match /active_focus/{docId} {
-        allow read, write: if true;
+        allow read, write: if isOwner(userId);
       }
     }
 
