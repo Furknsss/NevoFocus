@@ -1,3 +1,4 @@
+import { createWorldPartner, type Partner } from './studyPartnerModel';
 import { drawCountryBalanced, preferFresh, type Airport, type Point } from './worldCatalog';
 export const FLIGHT_SESSION_KEY = 'nevo-random-flight-session-v1';
 export const AIRPORT_HISTORY_KEY = 'nevo-random-flight-airports-v1';
@@ -11,7 +12,24 @@ export const flightBands = [
 ] as const;
 export type FlightBand = (typeof flightBands)[number];
 export type Route = { from: Airport; to: Airport; distance: number; minutes: number };
-export type Flight = Route & { deadline: number | null; pausedMs: number | null };
+export type Flight = Route & { partner?: Partner; deadline: number | null; pausedMs: number | null };
+export function createFlightPartner(airport: Airport, recentNames: readonly string[], random = Math.random): Partner {
+  return createWorldPartner([{
+    id: `flight-${airport.code}`, name: airport.city, country: airport.country, lat: airport.lat, lon: airport.lon,
+  }], [], [], recentNames, random);
+}
+
+function restoreFlightPartner(value: unknown, airport: Airport): Partner | undefined {
+  if (!value || typeof value !== 'object') return;
+  const candidate = value as Partial<Partner>;
+  if (candidate.cityId !== `flight-${airport.code}` || candidate.countryCode !== airport.country ||
+      typeof candidate.name !== 'string' || !candidate.name.trim() || candidate.name.length > 50 ||
+      typeof candidate.color !== 'string' || !/^#[a-f0-9]{6}$/i.test(candidate.color)) return;
+  return {
+    ...createFlightPartner(airport, [], () => 0), name: candidate.name,
+    initials: Array.from(candidate.name)[0].toLocaleUpperCase('tr'), color: candidate.color,
+  };
+}
 const radians = (x: number) => x * Math.PI / 180;
 export function distanceKm(a: Point, b: Point): number {
   const aLat = radians(a.lat), bLat = radians(b.lat);
@@ -61,7 +79,7 @@ export function restoreFlight(raw: string | null): Flight | null {
     if (distance < 180 || f.minutes !== minutes) return null;
     const validDeadline = Number.isFinite(f.deadline) && f.deadline > 0 && f.pausedMs === null;
     const validPause = f.deadline === null && Number.isFinite(f.pausedMs) && f.pausedMs >= 0 && f.pausedMs <= minutes * 60_000;
-    return validDeadline || validPause ? { ...f, distance, minutes } : null;
+    return validDeadline || validPause ? { from: f.from, to: f.to, distance, minutes, deadline: f.deadline, pausedMs: f.pausedMs, partner: restoreFlightPartner(f.partner, f.to) } : null;
   } catch { return null; }
 }
 export function readableDuration(minutes: number) {

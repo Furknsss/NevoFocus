@@ -7,7 +7,7 @@ const browser = await chromium.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-webgl'],
 });
 try {
-  const context = await browser.newContext({ viewport: { width: 800, height: 1280 }, timezoneId: 'Europe/Istanbul', isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  const context = await browser.newContext({ viewport: { width: 800, height: 1280 }, timezoneId: 'Europe/Istanbul', isMobile: true, hasTouch: true, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   await context.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin ? route.continue() : route.abort());
   await context.addInitScript(() => {
     if (localStorage.getItem('nevo_week_qa')) return;
@@ -21,14 +21,14 @@ try {
   await page.goto(base);
   const summary = page.getByRole('button', { name: /Bu hafta.*İstatistikleri aç/ });
   await summary.getByText('Henüz kayıt yok').waitFor();
-  await page.getByRole('button', { name: /Rastgele biriyle çalış/ }).click();
+  await page.getByRole('button', { name: /Rastgele bir yere uç/ }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: /Partner bul/ }).click();
+  await dialog.getByRole('button', { name: 'Rota seç' }).click();
   await dialog.locator('.sp-globe-fallback').waitFor();
-  await dialog.getByRole('button', { name: 'Birlikte başla' }).click({ timeout: 20000 });
+  await dialog.getByRole('button', { name: 'Uçağa bin ve odaklan' }).click({ timeout: 20000 });
   await page.waitForTimeout(6200);
   await dialog.getByRole('button', { name: 'Kapat', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Seansı bitir ve süreyi kaydet' }).click();
+  await dialog.getByRole('button', { name: 'Uçuşu bitir ve süreyi kaydet' }).click();
   await summary.getByText('1 seans').waitFor();
   assert.match(await summary.innerText(), /\d+ sn/);
   await page.reload();
@@ -36,8 +36,8 @@ try {
   await summary.click();
   await page.getByText('Odak İstatistikleri & Zaman Çizelgesi').waitFor();
   await page.getByRole('heading', { name: 'O Günün Seans Geçmişi (1)' }).waitFor();
-  await page.getByText(/· Ortak Masa/).first().waitFor();
-  console.log('Tablet viewport: isolated guest cache, real partner session, weekly update, reload, and Stats link verified.');
+  await page.getByText(/· Rastgele Uçuş/).first().waitFor();
+  console.log('Tablet viewport: isolated guest cache, flight session, weekly update, reload, and Stats link verified.');
 } finally {
   await browser.close();
 }

@@ -15,7 +15,6 @@ import {
   Timer,
   Hourglass,
   Calendar,
-  Globe2,
   ArrowRight
 } from 'lucide-react';
 import { FocusModeType, FocusSession, SubjectItem, FocusTask, FlightAirport, UserProfile, SERBEST_CALISMA_SUBJECT } from '../types';
@@ -650,20 +649,6 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
             Çalışırken süre, mola ve duraklatma kontrolleri tek ekranda kalır.
           </p>
 
-          <button type="button" disabled={auxUnavailable('partner')} onClick={() => { soundEngine.playClick(); setPartnerOpen(true); }}
-            className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border disabled:cursor-not-allowed disabled:opacity-50 border-sky-300/25 bg-[#0e192c] p-3 text-left transition hover:border-sky-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200 sm:gap-5 sm:px-5">
-            <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-r from-cyan-400/12 via-transparent to-indigo-400/15" />
-            <span className="relative grid size-12 shrink-0 place-items-center rounded-2xl border border-sky-200/25 bg-sky-300/10 text-sky-200 sm:size-14">
-              <Globe2 aria-hidden="true" className="size-6" />
-            </span>
-            <span className="relative min-w-0 flex-1">
-              <span className="block text-[10px] font-bold tracking-[.16em] text-sky-200">ORTAK MASA</span>
-              <span className="block text-base font-extrabold text-white sm:text-xl">Rastgele biriyle çalış</span>
-              <span className="mt-0.5 block text-xs text-slate-300">Aynı anda, dünyanın iki ayrı köşesinde.</span>
-            </span>
-            <ArrowRight aria-hidden="true" className="relative size-5 shrink-0 text-sky-100 transition group-hover:translate-x-1 motion-reduce:transition-none" />
-          </button>
-
           <button type="button" disabled={auxUnavailable('random-flight')} onClick={() => { soundEngine.playClick(); setRandomFlightOpen(true); }}
             className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border disabled:cursor-not-allowed disabled:opacity-50 border-orange-200/25 bg-[#221a19] p-3 text-left transition hover:border-orange-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-200 sm:gap-5 sm:px-5">
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-r from-orange-400/15 via-transparent to-sky-400/10" />
@@ -671,9 +656,9 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
               <Plane aria-hidden="true" className="size-6" />
             </span>
             <span className="relative min-w-0 flex-1">
-              <span className="block text-[10px] font-bold tracking-[.16em] text-orange-200">ODAK UÇUŞU</span>
+              <span className="block text-[10px] font-bold tracking-[.16em] text-orange-200">ODAK YOLCULUĞU</span>
               <span className="block text-base font-extrabold text-white sm:text-xl">Rastgele bir yere uç</span>
-              <span className="mt-0.5 block text-xs text-slate-300">Küre rotayı seçsin, uçuş süren kadar çalış.</span>
+              <span className="mt-0.5 block text-xs text-slate-300">Tek başına veya sanal yol arkadaşınla.</span>
             </span>
             <ArrowRight aria-hidden="true" className="relative size-5 shrink-0 text-orange-100 transition group-hover:translate-x-1 motion-reduce:transition-none" />
           </button>
