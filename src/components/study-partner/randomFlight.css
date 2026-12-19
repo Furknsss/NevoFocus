@@ -5,7 +5,7 @@
 .rf-orbit{position:relative;isolation:isolate;background:radial-gradient(ellipse at 50% 43%,#20568c62 0,#192f5f44 51%,transparent 78%)}
 .rf-orbit .sp-globe{height:clamp(142px,34dvh,300px)}
 .rf-orbit .sp-globe-fallback{width:min(59%,240px,26dvh)}
-.sp-globe-idle{animation:none}
+
 .rf-content{padding-top:10px}
 .rf-content h2{font-size:clamp(23px,5vw,38px);margin-bottom:15px}
 .rf-ticket{position:relative;border:1px solid #9fbae64c;border-radius:17px;overflow:hidden;background:linear-gradient(140deg,#202d46,#142136 64%,#17243a);box-shadow:0 12px 26px #03060b4d}
@@ -41,15 +41,15 @@
 .rf-orbit .sp-globe{height:clamp(158px,34dvh,310px)}
 .rf-orbit[data-flight-phase="flying"] .sp-globe,.rf-orbit[data-flight-phase="landed"] .sp-globe{height:clamp(155px,33dvh,300px)}
 .rf-globe-hud{position:absolute;z-index:2;bottom:10px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;pointer-events:none;color:#c6daf7;font-size:9px;font-weight:800;letter-spacing:.13em}
-.rf-globe-hud span{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid #b1d0ff27;border-radius:10px;background:#101b31cc;backdrop-filter:blur(6px)}
+.rf-globe-hud span{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid #b1d0ff27;border-radius:10px;background:#101b31cc;}
 .rf-globe-status i{width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:#ffd3a4;box-shadow:0 0 12px #ff9c69}
 .rf-orbit[data-flight-phase="landed"] .rf-globe-status i{background:#b4fddf;box-shadow:0 0 14px #b1ffe4;animation:rf-touchdown 1.45s ease-out 2}
 .rf-scan-track{position:absolute;bottom:0;margin:0;max-width:none;width:100%;opacity:.8}
 .rf-scan-track span{background:linear-gradient(90deg,transparent,#ffb289,#ffe4c7)}
 .rf-ticket[data-flight-phase="origin-found"] .rf-stop:first-child b,.rf-ticket[data-flight-phase="ticket"] .rf-stop:last-child b{animation:rf-reveal .52s cubic-bezier(.18,.76,.24,1) both}
 .rf-flat-map{position:absolute;inset:12% 7%;border-radius:18px;overflow:hidden;border:1px solid #a1c4f74a;background:#183d73}
-.rf-flat-pan{position:absolute;width:var(--flat-map-width);height:var(--flat-map-height);top:var(--flat-map-top);left:var(--flat-map-left)}
-.rf-flat-tile{position:absolute;inset-block:0;width:100%;background:radial-gradient(ellipse,#5488db14,#02112c61),url('/study-partner/world.svg') center/100% 100%}
+.rf-flat-pan{position:absolute;width:var(--flat-map-width);height:var(--flat-map-height);top:0;left:0;transform:translate3d(var(--flat-pan-x),var(--flat-pan-y),0)}
+.rf-flat-tile{position:absolute;inset-block:0;width:100%;background:radial-gradient(ellipse,#5488db14,#02112c61),url('/study-partner/world-v2.webp') center/100% 100%}
 .rf-flat-aircraft{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(var(--flat-heading,36deg));color:#ffe4c8;filter:drop-shadow(0 0 5px #ff9f71)}
 .rf-flat-route{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .rf-flat-route polyline{fill:none;stroke:#ffdbb8;stroke-width:1.25;vector-effect:non-scaling-stroke}
@@ -57,14 +57,16 @@
 .rf-flat-route circle[data-destination]{fill:#ffcfaa}
 .sp-globe[data-rendered="true"] .rf-flat-map,.sp-globe:has(.rf-flat-map) .sp-globe-fallback{display:none}
 @keyframes rf-touchdown{0%{box-shadow:0 0 0 0 #b1ffe4a3}100%{box-shadow:0 0 0 8px #b1ffe400}}
-@keyframes rf-reveal{0%{opacity:.18;transform:translateY(4px);filter:blur(2px)}100%{opacity:1;transform:translateY(0);filter:blur(0)}}
+@keyframes rf-reveal{0%{opacity:.18;transform:translateY(5px)}100%{opacity:1;transform:translateY(0)}}
 
 .rf-ticket-country{display:inline-flex;align-items:center;gap:4px;margin-block:2px;color:#ffd2ab!important;font-size:11px!important}
 .rf-ticket-country svg{flex:none}
 .rf-stop:last-child .rf-ticket-country{justify-content:flex-end}
 .rf-globe-endpoints{position:absolute;z-index:2;top:9px;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
-.rf-globe-tag{flex:0 1 auto;max-width:43%;display:grid;gap:3px;padding:7px 9px;border:1px solid #b1d0ff28;border-radius:11px;background:#0b1528d9;backdrop-filter:blur(6px);overflow-wrap:anywhere}
+.rf-globe-tag{flex:0 1 auto;max-width:43%;display:grid;gap:3px;padding:7px 9px;border:1px solid #b1d0ff28;border-radius:11px;background:#0b1528d9;;overflow-wrap:anywhere}
 .rf-globe-tag span{font-size:8px;font-weight:800;letter-spacing:.12em;color:#bbd6f4}
 .rf-globe-tag strong{font-size:11px;font-weight:750;color:#f1f7ff;line-height:1.15}
 .rf-globe-tag:nth-child(2){text-align:right;border-color:#ffc69449}
 .rf-globe-tag:nth-child(2) span{color:#ffd1aa}
+
+.rf-flat-map[data-moving=true] .rf-flat-pan{transition:transform 1s linear}

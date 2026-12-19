@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, BookOpen, Check, ChevronRight, CircleHelp, Clock3, Globe2, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { PartnerGlobe } from './PartnerGlobe';
+import { PartnerGlobe, warmGlobeImage } from './PartnerGlobe';
 import {
   PARTNER_SESSION_KEY, pausePartnerSession, createWorldPartner, remainingMs, restorePartnerSession,
   CITY_HISTORY_KEY, COUNTRY_HISTORY_KEY, NAME_HISTORY_KEY,
@@ -40,7 +40,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
   const dialog = useRef<HTMLDialogElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stageFocus = useRef<HTMLElement>(null);
-  const pending = useRef<number | undefined>(undefined);
+  const [visualReady, setVisualReady] = useState(false);
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const [loadingCities, setLoadingCities] = useState(false);
@@ -58,6 +58,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
     const prior = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const originalOverflow = document.body.style.overflow;
     mounted.current = true;
+    warmGlobeImage();
     node.showModal();
     document.body.style.overflow = 'hidden';
     return () => {
@@ -65,7 +66,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
       node.close();
       document.body.style.overflow = originalOverflow;
       prior?.focus();
-      window.clearTimeout(pending.current);
+
     };
   }, []);
   useEffect(() => {
@@ -85,13 +86,22 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
     }
     update();
     if (session.deadline === null) return;
-    const id = window.setInterval(update, 250);
+    const id = window.setInterval(update, 1000);
+    const deadline = window.setTimeout(update, Math.max(0, session.deadline - Date.now()));
     document.addEventListener('visibilitychange', update);
     return () => {
       window.clearInterval(id);
+      window.clearTimeout(deadline);
       document.removeEventListener('visibilitychange', update);
     };
   }, [stage, session]);
+
+  useEffect(() => {
+    if (stage !== 'searching' || !visualReady) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timeout = window.setTimeout(() => setStage('matched'), reduced ? 360 : PARTNER_SCAN_MS);
+    return () => window.clearTimeout(timeout);
+  }, [stage, visualReady, matchRun]);
 
   async function beginMatch() {
     if (!valid || inFlight.current) return;
@@ -107,12 +117,12 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
       rememberRecent(NAME_HISTORY_KEY, [next.name], 14);
       setShowInfo(false);
       try { localStorage.setItem(infoKey, 'seen'); } catch {}
+      if (stage === 'setup') setVisualReady(false);
       setPartner(next);
       setMatchRun((round) => round + 1);
       setStage('searching');
-      window.clearTimeout(pending.current);
-      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      pending.current = window.setTimeout(() => setStage('matched'), reduced ? 360 : PARTNER_SCAN_MS);
+
+
     } catch {
       if (mounted.current) setMatchError(true);
     } finally {
@@ -182,7 +192,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
         </form>}
         {globeVisible && <div className="sp-search" data-phase={stage}>
           <div className="sp-stars" aria-hidden="true" />
-          <PartnerGlobe key={matchRun} lat={partner.lat} lon={partner.lon} reveal={stage === 'matched'} />
+          <PartnerGlobe onVisualReady={() => setVisualReady(true)} scanKey={matchRun} lat={partner.lat} lon={partner.lon} reveal={stage === 'matched'} />
           <div className="sp-search-bottom sp-content">
             <div className="sp-eyebrow"><span /> {stage === 'searching' ? 'DÜNYAYA BAKILIYOR' : 'EŞLEŞME HAZIR'}</div>
             <h2 id="sp-title" ref={stageFocus as React.Ref<HTMLHeadingElement>} tabIndex={-1} aria-live="polite">
@@ -194,7 +204,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
               {matchError && <p role="alert">Şehir kataloğu yüklenemedi.</p>}
               <button className="sp-ghost" disabled={loadingCities} onClick={() => void beginMatch()}>{loadingCities ? 'Şehirler yükleniyor…' : 'Başka partner seç'} <ChevronRight size={15} /></button>
             </> : <><p>{minutes} dakikalık seans hazırlanıyor.</p>
-              <div className="sp-scan-track" aria-hidden="true"><span style={{ '--scan-duration': `${PARTNER_SCAN_MS}ms` } as React.CSSProperties} /></div>
+              <div className="sp-scan-track" aria-hidden="true">{visualReady && <span style={{ '--scan-duration': `${PARTNER_SCAN_MS}ms` } as React.CSSProperties} />}</div>
             </>}
           </div>
         </div>}

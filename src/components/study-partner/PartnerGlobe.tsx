@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { Plane } from 'lucide-react';
 import * as THREE from 'three';
-import { cameraSweep, clamp01, greatCirclePoint, PARTNER_SCAN_MS, smoothStep, unitFromPoint, type Airframe } from './flightMotion';
+import { cameraSweep, clamp01, greatCirclePoint, frameFlightProgress, globePixelRatio, PARTNER_SCAN_MS, smoothStep, unitFromPoint, type Airframe } from './flightMotion';
 import type { Point } from './worldCatalog';
 
-const mapUrl = '/study-partner/world.svg';
+const mapUrl = '/study-partner/world-v2.webp';
+let globeImage: Promise<HTMLImageElement> | undefined;
+function loadGlobeImage() {
+  return globeImage ??= new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => { void image.decode().catch(() => {}).then(() => resolve(image)); };
+    image.onerror = reject;
+    image.src = mapUrl;
+  }).catch((error) => { globeImage = undefined; throw error; });
+}
+export function warmGlobeImage() { void loadGlobeImage().catch(() => {}); }
 const routeSteps = 100;
 const up = new THREE.Vector3(0, 1, 0);
 const front = new THREE.Vector3(0, 0, 1);
@@ -40,11 +51,13 @@ function makePlaneTexture() {
   return texture;
 }
 
-export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airframe, scanMs = PARTNER_SCAN_MS, scanKey = 0 }:
-  Point & { reveal: boolean; routeFrom?: Point; idle?: boolean; airframe?: Airframe; scanMs?: number; scanKey?: string | number }) {
+export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airframe, scanMs = PARTNER_SCAN_MS, scanKey = 0, onVisualReady }:
+  Point & { reveal: boolean; routeFrom?: Point; idle?: boolean; airframe?: Airframe; scanMs?: number; scanKey?: string | number; onVisualReady?: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const options = useRef({ lat, lon, reveal, routeFrom, idle, airframe, scanMs, scanKey });
   const wake = useRef<(() => void) | null>(null);
+  const readyCallback = useRef(onVisualReady);
+  useEffect(() => { readyCallback.current = onVisualReady; }, [onVisualReady]);
   useEffect(() => {
     options.current = { lat, lon, reveal, routeFrom, idle, airframe, scanMs, scanKey };
     wake.current?.();
@@ -53,18 +66,20 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
   useEffect(() => {
     const el = host.current;
     if (!el) return;
+    const touch = window.matchMedia('(pointer: coarse)').matches;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: !touch, powerPreference: 'default' });
     } catch {
+      readyCallback.current?.();
       return;
     }
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+
     const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 50);
     camera.up.copy(up);
     const scene = new THREE.Scene();
-    const sphere = new THREE.SphereGeometry(1, 64, 48);
+    const sphere = new THREE.SphereGeometry(1, touch ? 48 : 64, touch ? 32 : 44);
     const surface = new THREE.MeshPhongMaterial({ color: '#ffffff', specular: '#315fa7', shininess: 24 });
     scene.add(new THREE.Mesh(sphere, surface), new THREE.AmbientLight('#b4d7ff', 1.16));
     const key = new THREE.DirectionalLight('#e1eeff', 1.95);
@@ -88,7 +103,7 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
     const halo = new THREE.Mesh(sphere, atmosphere);
     halo.scale.setScalar(1.027);
     scene.add(halo);
-    const markerGeometry = new THREE.SphereGeometry(.016, 16, 12);
+    const markerGeometry = new THREE.SphereGeometry(.016, 12, 8);
     const endMaterial = new THREE.MeshBasicMaterial({ color: '#ffca9e' });
     const startMaterial = new THREE.MeshBasicMaterial({ color: '#a0e8ff' });
     const marker = new THREE.Mesh(markerGeometry, endMaterial);
@@ -114,17 +129,46 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
     let followAt = 0;
     const setupAt = performance.now();
     let lastDraw = 0, cameraLon = options.current.lon + 46, cameraLat = options.current.lat * .51, radius = 4;
+    let presented = false;
+    const present = () => {
+      if (!presented) {
+        presented = true;
+        readyCallback.current?.();
+      }
+    };
+    const fallbackLimit = window.setTimeout(present, 1450);
+    let lastFrame = 0, slowFrames = 0, quality = 1, width = 0, height = 0;
+    let pixelRatio = 0;
+    const updateBuffer = (w: number, h: number) => {
+      const nextRatio = globePixelRatio(w, h, window.devicePixelRatio, touch, quality);
+      if (pixelRatio !== nextRatio || width !== w || height !== h) {
+        width = w; height = h; pixelRatio = nextRatio;
+        renderer.setDrawingBufferSize(w, h, nextRatio);
+      }
+    };
     let drawnProgress = options.current.airframe?.progress ?? 0;
     let observedScanKey: string | number | undefined;
     let scanStarted = setupAt, scanOriginLon = cameraLon, scanOriginLat = cameraLat;
+    let routeCenter: Point = { lat: 0, lon: 0 };
     const ringPosition = new THREE.Vector3(), targetCamera = new THREE.Vector3(), viewAim = new THREE.Vector3();
     const planeScreen = new THREE.Vector3(), nextScreen = new THREE.Vector3(), previousScreen = new THREE.Vector3();
 
     const draw = (stamp: number) => {
       frame = 0;
       if (disposed || !ready || document.hidden) return;
-      if (lastDraw && stamp - lastDraw < 30) { schedule(); return; }
-      const dt = lastDraw ? Math.min(90, stamp - lastDraw) : 33;
+      // Let the browser present at its native cadence. A hard 30 ms cutoff
+      // creates an uneven cadence on 90/120 Hz screens and caps 60 Hz to 30 fps.
+      const interval = lastFrame ? stamp - lastFrame : 0;
+      lastFrame = stamp;
+      if (interval > 0 && interval < 120 && !reduce.matches) {
+        slowFrames = interval > 22 ? slowFrames + 1 : Math.max(0, slowFrames - 1);
+        if (slowFrames >= 8 && quality > .64) {
+          quality = Math.max(.64, quality * .84);
+          slowFrames = 0;
+          updateBuffer(width, height);
+        }
+      } else slowFrames = 0;
+      const dt = lastDraw ? Math.min(64, stamp - lastDraw) : 16.67;
       lastDraw = stamp;
       const target = options.current;
       const from = target.routeFrom;
@@ -148,6 +192,7 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
           routeGeometry.setFromPoints(points); routeGeometry.computeBoundingSphere();
           traveledGeometry.setFromPoints(points); traveledGeometry.computeBoundingSphere();
           visualPoint(from, departure.position, 1.036);
+          routeCenter = greatCirclePoint(from, target, .51);
           signature = next;
         }
       }
@@ -174,11 +219,14 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
         wantedRadius = 3.5;
       }
       if (from && showRoute && !airframe) {
-        cameraPoint = greatCirclePoint(from, target, .51);
-        wantedRadius = 3.61;
+        // Hold the selected airport, then ease towards the route overview.
+        const mix = reduce.matches ? 1 : smoothStep((revealAge - 620) / 940);
+        cameraPoint = { lat: target.lat + (routeCenter.lat - target.lat) * mix,
+          lon: target.lon + turnDelta(target.lon, routeCenter.lon) * mix };
+        wantedRadius = 3.5 + (3.82 - 3.5) * mix;
       }
       if (from && showRoute && airframe) {
-        const desiredProgress = airframe.state === 'arrived' ? 1 : clamp01(airframe.progress);
+        const desiredProgress = frameFlightProgress(airframe, Date.now());
         if (airframe.state === 'airborne' && Math.abs(desiredProgress - drawnProgress) < .055 && !reduce.matches) {
           drawnProgress += (desiredProgress - drawnProgress) * (1 - Math.exp(-dt / 150));
         } else if (airframe.state === 'arrived' && modeAge < 1350 && !reduce.matches) {
@@ -232,10 +280,16 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
       pulse.scale.setScalar(1.2 + pulsePhase * 2.6);
       pulseMaterial.opacity = .88 * (1 - pulsePhase);
       renderer.render(scene, camera);
-      if (airframe) el.dataset.drawnProgress = drawnProgress.toFixed(5);
-      if ((!target.idle && !target.reveal) || (target.idle && elapsed < 700) ||
-          (target.reveal && !airframe && revealAge < 2450) ||
-          airframe?.state === 'airborne' || (airframe && modeAge < 2350)) schedule();
+      if (el.dataset.rendered !== 'true') el.dataset.rendered = 'true';
+      present();
+      if (airframe) {
+        const displayed = drawnProgress.toFixed(5);
+        if (el.dataset.drawnProgress !== displayed) el.dataset.drawnProgress = displayed;
+      }
+      const scanning = !target.idle && !target.reveal && stamp - scanStarted < target.scanMs + 700;
+      if (!reduce.matches && (scanning || (target.idle && elapsed < 700) ||
+          (target.reveal && !airframe && revealAge < 2600) ||
+          airframe?.state === 'airborne' || (airframe && modeAge < 2350))) schedule();
     };
     function schedule() { if (ready && !frame && !disposed && !document.hidden) frame = requestAnimationFrame(draw); }
     wake.current = schedule;
@@ -243,36 +297,51 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
       const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
+      updateBuffer(w, h);
       schedule();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(el); resize();
     document.addEventListener('visibilitychange', schedule);
-    const texture = new THREE.TextureLoader().load(mapUrl, (loaded) => {
-      if (disposed) { loaded.dispose(); return; }
-      loaded.colorSpace = THREE.SRGBColorSpace;
-      loaded.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-      surface.map = loaded; surface.needsUpdate = true; ready = true;
-      el.appendChild(renderer.domElement); el.dataset.rendered = 'true'; schedule();
-    });
-    const onLost = () => { ready = false; delete el.dataset.rendered; renderer.domElement.remove(); };
+    let texture: THREE.Texture | undefined;
+    let lost = false;
+    void loadGlobeImage().then((image) => {
+      if (disposed || lost) return;
+      texture = new THREE.Texture(image);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = Math.min(touch ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
+      texture.needsUpdate = true;
+      surface.map = texture;
+      surface.needsUpdate = true;
+      renderer.initTexture(texture);
+      ready = true;
+      el.appendChild(renderer.domElement);
+      schedule();
+    }).catch(() => { if (!disposed) present(); });
+    const onLost = () => {
+      lost = true; ready = false;
+      delete el.dataset.rendered;
+      delete el.dataset.drawnProgress;
+      renderer.domElement.remove();
+      present();
+    };
     renderer.domElement.addEventListener('webglcontextlost', onLost);
     return () => {
-      disposed = true; wake.current = null; cancelAnimationFrame(frame); observer.disconnect();
+      disposed = true; wake.current = null; clearTimeout(fallbackLimit); cancelAnimationFrame(frame); observer.disconnect();
       document.removeEventListener('visibilitychange', schedule);
       renderer.domElement.removeEventListener('webglcontextlost', onLost);
       renderer.domElement.remove(); delete el.dataset.rendered; delete el.dataset.drawnProgress;
-      texture.dispose(); sphere.dispose(); surface.dispose(); atmosphere.dispose();
+      texture?.dispose(); sphere.dispose(); surface.dispose(); atmosphere.dispose();
       markerGeometry.dispose(); endMaterial.dispose(); startMaterial.dispose(); pulseGeometry.dispose(); pulseMaterial.dispose();
       routeGeometry.dispose(); pathMaterial.dispose(); traveledGeometry.dispose(); traveledMaterial.dispose();
-      planeTexture?.dispose(); planeMaterial.dispose(); renderer.dispose();
+      planeTexture?.dispose(); planeMaterial.dispose(); renderer.dispose(); renderer.forceContextLoss();
     };
   }, []);
 
   const flatLine = useMemo(() => routeFrom ? flatArc(routeFrom, { lat, lon }) : '', [routeFrom, lat, lon]);
   const position = routeFrom && airframe ? greatCirclePoint(routeFrom, { lat, lon }, airframe.progress) : null;
   const fallbackZoom = airframe?.state === 'arrived' ? 1.65 : 2.08;
+  const fallbackLon = position && routeFrom ? routeFrom.lon + turnDelta(routeFrom.lon, position.lon) : 0;
   const flatAngle = (() => {
     if (!routeFrom || !airframe) return 0;
     const a = greatCirclePoint(routeFrom, {lat, lon}, Math.max(0, airframe.progress - .005));
@@ -282,12 +351,14 @@ export function PartnerGlobe({ lat, lon, reveal, routeFrom, idle = false, airfra
   return (
     <div className="sp-globe" ref={host} aria-hidden="true">
       <div className={`sp-globe-fallback ${reveal ? 'sp-globe-revealed' : idle ? 'sp-globe-idle' : ''}`}
-        style={{ '--city-x': `${50 + lon / 3.6}%`, '--city-y': `${50 - lat / 1.8}%`, '--scan-duration': `${scanMs}ms` } as CSSProperties} />
-      {position && routeFrom && <div className="rf-flat-map">
+        style={{ '--city-x': `${50 + lon / 3.6}%`, '--city-y': `${50 - lat / 1.8}%`, '--scan-duration': `${scanMs}ms` } as CSSProperties}>
+        <div className="sp-fallback-map" key={scanKey} />
+      </div>
+      {position && routeFrom && <div className="rf-flat-map" data-moving={airframe?.state === 'airborne'}>
         <div className="rf-flat-pan" style={{
           '--flat-map-width': `${fallbackZoom * 100}%`, '--flat-map-height': `${fallbackZoom * 100}%`,
-          '--flat-map-left': `${50 - flatX(position.lon) / 10 * fallbackZoom}%`,
-          '--flat-map-top': `${50 - flatY(position.lat) / 5 * fallbackZoom}%`,
+          '--flat-pan-x': `${50 / fallbackZoom - flatX(fallbackLon) / 10}%`,
+          '--flat-pan-y': `${50 / fallbackZoom - flatY(position.lat) / 5}%`,
         } as CSSProperties}>
           {[-1, 0, 1].map(tile => <div className="rf-flat-tile" key={tile} style={{ left: `${tile * 100}%` }}>
             <svg className="rf-flat-route" viewBox="0 0 1000 500" preserveAspectRatio="none">

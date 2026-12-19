@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cameraSweep, flightProgress, greatCirclePoint } from '../src/components/study-partner/flightMotion';
+import { cameraSweep, flightProgress, frameFlightProgress, globePixelRatio, greatCirclePoint } from '../src/components/study-partner/flightMotion';
 import { distanceKm } from '../src/components/study-partner/randomFlightModel';
 
 test('route follows a great circle, including across the date line', () => {
@@ -35,4 +35,21 @@ test('camera eases from the current longitude into the selected pin', () => {
   const nearStart=Math.abs(cameraSweep(start,end,60,len)-start);
   const middle=Math.abs(cameraSweep(start,end,2010,len)-cameraSweep(start,end,1950,len));
   assert(middle > nearStart * 5);
+});
+
+test('large touch displays stay inside the globe drawing-buffer budget', () => {
+  const w = 680, h = 340;
+  const ratio = globePixelRatio(w, h, 3, true);
+  assert(w * h * ratio ** 2 <= 320_001);
+  assert.equal(globePixelRatio(w, h, 3, true, .8), ratio * .8);
+  assert.equal(globePixelRatio(w, h, 1, false), 1);
+  assert.equal(globePixelRatio(320, 210, 2, true), 1.45);
+});
+
+test('the plane moves between clock updates and does not creep when paused', () => {
+  const airframe = { state: 'airborne' as const, progress: .2, deadline: 8000, totalMs: 10000 };
+  assert(Math.abs(frameFlightProgress(airframe, 1000) - .3) < 1e-9);
+  assert(frameFlightProgress(airframe, 1016) > frameFlightProgress(airframe, 1000));
+  assert.equal(frameFlightProgress({ ...airframe, state: 'paused' }, 5000), .2);
+  assert.equal(frameFlightProgress(airframe, 9000), 1);
 });

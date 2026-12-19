@@ -4,7 +4,7 @@ export const FLIGHT_SCAN_MS = 3900;
 export const AIRPORT_HOLD_MS = 1750;
 export const PARTNER_SCAN_MS = 3600;
 export type AirframeState = 'airborne' | 'paused' | 'arrived';
-export type Airframe = { progress: number; state: AirframeState };
+export type Airframe = { progress: number; state: AirframeState; deadline?: number; totalMs?: number };
 
 export const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 export function flightProgress(remaining: number, total: number): number {
@@ -39,4 +39,18 @@ export function greatCirclePoint(origin: Point, destination: Point, progress: nu
   const c = Math.cos(omega * t), s = Math.sin(omega * t) / norm;
   const x = a[0] * c + ix * s, y = a[1] * c + iy * s, z = a[2] * c + iz * s;
   return { lat: Math.atan2(y, Math.hypot(x, z)) * 180 / Math.PI, lon: Math.atan2(-z, x) * 180 / Math.PI };
+}
+
+// A pixel budget is more predictive than DPR alone on large, high-density tablets.
+export function globePixelRatio(width: number, height: number, deviceRatio: number, touch: boolean, quality = 1): number {
+  const budget = touch ? 320_000 : 580_000;
+  return Math.min(deviceRatio || 1, touch ? 1.45 : 1.75, Math.sqrt(budget / Math.max(1, width * height))) * quality;
+}
+
+export function frameFlightProgress(airframe: Airframe, now: number): number {
+  if (airframe.state === 'arrived') return 1;
+  if (airframe.state === 'airborne' && airframe.deadline !== undefined && airframe.totalMs) {
+    return flightProgress(Math.max(0, airframe.deadline - now), airframe.totalMs);
+  }
+  return clamp01(airframe.progress);
 }

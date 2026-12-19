@@ -1,5 +1,5 @@
 .sp-dialog{--sp-text:#f2f8ff;--sp-sub:#a9bad1;--sp-mint:#a4f2dd;box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(calc(100% - 28px),680px);max-width:none;max-height:min(820px,calc(100dvh - 28px));padding:0;border:1px solid #6a8cbe57;border-radius:28px;color:var(--sp-text);background:#090f1c;box-shadow:0 36px 100px #000c;overflow:hidden;color-scheme:dark}
-.sp-dialog::backdrop{background:#02050cd9;backdrop-filter:blur(7px)}
+.sp-dialog::backdrop{background:#02050cd9;}
 .sp-dialog *{box-sizing:border-box}
 .sp-shell{overflow:auto;max-height:inherit;overscroll-behavior:contain;background:radial-gradient(ellipse at 50% 0%,#17305275,transparent 52%),#090f1c}
 .sp-header{position:relative;z-index:3;display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid #a2c9ff21}
@@ -33,12 +33,18 @@
 .sp-search{position:relative;isolation:isolate;text-align:center;background:radial-gradient(ellipse at 50% 40%,#1a3b67 0, #0a142a 48%,#090f1c 73%)}
 .sp-stars{pointer-events:none;position:absolute;inset:0;opacity:.55;background:radial-gradient(circle at 12% 20%,#bbe4ff 0 1px,transparent 1.6px),radial-gradient(circle at 24% 62%,#9baedc 0 1px,transparent 1.6px),radial-gradient(circle at 72% 10%,#c4e0ff 0 1px,transparent 1.6px),radial-gradient(circle at 85% 45%,#c4e0ff 0 1px,transparent 1.6px),radial-gradient(circle at 38% 13%,#adc8f1 0 1px,transparent 1.6px),radial-gradient(circle at 90% 14%,#9cb4db 0 1px,transparent 1.6px),radial-gradient(circle at 7% 42%,#d1edff 0 1px,transparent 1.6px)}
 .sp-globe{height:clamp(220px,43dvh,370px);position:relative;display:grid;place-items:center;overflow:hidden}
-.sp-globe canvas{position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(0 0 23px #498eff56)}
-.sp-globe[data-rendered=true] .sp-globe-fallback{display:none}
-.sp-globe-fallback{width:min(64%,260px,29dvh);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 36% 31%,#c5e9ff22,#0c285536 51%,#091831d9 98%),url('/study-partner/world.svg') 30% 48%/210% 100%;box-shadow:inset -12px -15px 32px #03152fc8,inset 0 0 14px #77d4ff,0 0 28px #558dff70;animation:sp-turn 4.5s linear infinite;transition:transform .8s ease}
-.sp-globe-revealed{animation:none;background-position:center,var(--city-x) var(--city-y);transform:scale(1.17);position:relative}
-.sp-globe-revealed::after{content:'';position:absolute;left:50%;top:50%;width:8px;height:8px;background:#effffb;border-radius:50%;box-shadow:0 0 0 6px #81ffe04d,0 0 18px #9effe7}
-@keyframes sp-turn{to{background-position:center,235% 48%}}
+.sp-globe canvas{position:absolute;inset:0;width:100%;height:100%}
+.sp-globe[data-rendered=true] 
+.sp-globe{contain:layout paint}
+.sp-globe-fallback{position:relative;overflow:hidden;isolation:isolate;width:min(64%,260px,29dvh);aspect-ratio:1;border-radius:50%;background:#183d73;box-shadow:0 0 30px #558dff65;transition:transform .8s cubic-bezier(.2,.7,.3,1)}
+.sp-fallback-map{position:absolute;inset:0;width:200%;background:url('/study-partner/world-v2.webp') 0 50%/50% 100% repeat-x;animation:sp-turn var(--scan-duration,3600ms) cubic-bezier(.26,.04,.36,1) both}
+.sp-globe-fallback::before{content:'';position:absolute;z-index:1;inset:0;border-radius:inherit;background:radial-gradient(circle at 35% 28%,#b7e4ff2b,transparent 52%,#061631e8 97%);box-shadow:inset -9px -12px 22px #041831ba,inset 0 0 11px #77d4ff;pointer-events:none}
+.sp-globe-idle .sp-fallback-map,.sp-globe-revealed .sp-fallback-map{animation:none}
+.sp-globe-revealed{transform:scale(1.15)}
+.sp-globe-revealed .sp-fallback-map{width:100%;background-position:var(--city-x) var(--city-y);background-size:210% 125%}
+.sp-globe-revealed::after{content:'';position:absolute;z-index:2;left:50%;top:50%;width:8px;height:8px;transform:translate(-50%,-50%);background:#effffb;border-radius:50%;box-shadow:0 0 0 6px #81ffe04d,0 0 18px #9effe7;animation:sp-pin-in .48s ease-out both}
+@keyframes sp-turn{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes sp-pin-in{from{opacity:0;transform:translate(-50%,-50%) scale(.4)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
 .sp-search-bottom{padding-top:0;min-height:170px;text-align:center}.sp-search-bottom .sp-eyebrow,.sp-room .sp-eyebrow{justify-content:center}
 .sp-search-bottom .sp-primary,.sp-room .sp-primary{max-width:350px;margin:16px auto 0}
 .sp-middle{margin:0 5px;color:#75d8cb}.sp-room{text-align:center}
@@ -50,7 +56,7 @@
 .sp-desk-row[data-paused=true] .sp-lamp i{animation:none;opacity:.3}.sp-desk small{font-size:11px;color:var(--sp-sub)}
 @keyframes sp-breathe{50%{opacity:.35;transform:scale(.75)}}
 .sp-clock{margin:6px 0 7px;color:#e6fbff;font-size:clamp(52px,13vw,92px);line-height:1;font-weight:780;font-variant-numeric:tabular-nums;letter-spacing:-.065em;text-shadow:0 0 32px #92e6ff32}
-.sp-progress{height:4px;max-width:410px;margin:14px auto 21px;overflow:hidden;border-radius:10px;background:#ffffff19}.sp-progress span{display:block;height:100%;background:linear-gradient(90deg,#7deacb,#7badef);transform-origin:left;transition:transform .3s linear}
+.sp-progress{height:4px;max-width:410px;margin:14px auto 21px;overflow:hidden;border-radius:10px;background:#ffffff19}.sp-progress span{display:block;height:100%;background:linear-gradient(90deg,#7deacb,#7badef);transform-origin:left;transition:transform 1s linear}
 .sp-exit{background:#192842;border:1px solid #bbccff36;border-radius:16px;padding:13px}.sp-exit p{margin:3px 0 9px}
 .sp-result-icon{margin:0 auto 15px;display:grid;place-items:center;width:58px;height:58px;border-radius:50%;color:#a5ffdc;background:#153933;box-shadow:0 0 32px #9affc82b}
 .sp-reflect{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin:14px 0}.sp-reflect button{margin:0}
@@ -58,5 +64,5 @@
 @media(prefers-reduced-motion:reduce){.sp-dialog *{animation:none!important;transition:none!important}}
 .sp-scan-track{height:2px;max-width:172px;margin:13px auto 0;overflow:hidden;border-radius:4px;background:#b8d2ff24}
 .sp-scan-track span{display:block;width:100%;height:100%;transform-origin:left;background:linear-gradient(90deg,transparent,#89d9ff,#d1fff4);animation:sp-scan-progress var(--scan-duration,3600ms) cubic-bezier(.36,.02,.55,.99) both}
-.sp-globe-fallback{animation-duration:var(--scan-duration,4500ms)}
+
 @keyframes sp-scan-progress{from{transform:scaleX(.03)}to{transform:scaleX(1)}}
