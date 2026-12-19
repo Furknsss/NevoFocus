@@ -3,14 +3,16 @@ import { PARTNER_SESSION_KEY, restorePartnerSession, type PartnerSession } from 
 import { FLIGHT_SESSION_KEY, restoreFlight, type Flight } from '../components/study-partner/randomFlightModel';
 import { focusRecordFields, type AuxiliaryKind } from './focusSessionRecord';
 
+import { BUS_SESSION_KEY, restoreBus, type BusSession } from '../components/study-partner/busModel';
+
 export const AUXILIARY_CHANGED = 'nevo-auxiliary-focus-changed';
-export const auxiliaryKinds = ['partner', 'random-flight'] as const;
-const keys = { partner: PARTNER_SESSION_KEY, 'random-flight': FLIGHT_SESSION_KEY };
+export const auxiliaryKinds = ['partner', 'random-flight', 'bus'] as const;
+const keys = { partner: PARTNER_SESSION_KEY, 'random-flight': FLIGHT_SESSION_KEY, bus: BUS_SESSION_KEY };
 export const isAuxiliaryStorageKey = (key: string | null) => key === null || Object.values(keys).some(k => key === k || key.startsWith(k + ':'));
 const scopedKey = (kind: AuxiliaryKind, owner: string) => `${keys[kind]}:${encodeURIComponent(owner)}`;
 
 export type Tracked<T> = T & { tracking: { id: string; owner: string; startedAt: number; pausedAt: number | null; breakMs: number } };
-type Variants = { partner: PartnerSession; 'random-flight': Flight };
+type Variants = { partner: PartnerSession; 'random-flight': Flight; bus: BusSession };
 type Countdown = Pick<PartnerSession, 'minutes' | 'deadline' | 'pausedMs'>;
 type Options = { storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>; changed?: () => void };
 const memory = new Map<string, string | null>();
@@ -48,7 +50,7 @@ export function readAuxiliary<K extends AuxiliaryKind>(kind: K, owner: string, n
     const current = options === defaultOptions && memory.has(key) ? memory.get(key) ?? null : options.storage?.getItem(key) ?? null;
     const legacy = current === null ? options.storage?.getItem(keys[kind]) ?? null : null;
     const raw = current ?? legacy;
-    const parsed = (kind === 'partner' ? restorePartnerSession(raw) : restoreFlight(raw)) as Variants[K] | null;
+    const parsed = (kind === 'partner' ? restorePartnerSession(raw) : kind === 'bus' ? restoreBus(raw) : restoreFlight(raw)) as Variants[K] | null;
     if (!raw || !parsed) return null;
     const saved = JSON.parse(raw).tracking as Tracked<Countdown>['tracking'] | undefined;
     if (saved !== undefined) {
@@ -109,7 +111,7 @@ export function finishAuxiliary<K extends AuxiliaryKind>(kind: K, timer: Tracked
       breakSeconds: (t.breakMs + (t.pausedAt === null ? 0 : Math.max(0, endedAt - t.pausedAt))) / 1000,
     });
     // Notes and the virtual character do not get copied to the cloud record.
-    record({ ...session, focusVariant: kind, endedEarly: left > 0, note: kind === 'partner' ? 'Ortak Masa' : 'Rastgele Uçuş' });
+    record({ ...session, focusVariant: kind, endedEarly: left > 0, note: kind === 'partner' ? 'Ortak Masa' : kind === 'bus' ? 'Türkiye Otobüs Yolculuğu' : 'Rastgele Uçuş' });
   }
   write(kind, timer.tracking.owner, null, options);
   return true;

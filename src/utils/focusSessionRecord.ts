@@ -1,7 +1,7 @@
 import { SERBEST_CALISMA_SUBJECT, type FocusModeType, type FocusSession, type SubjectItem } from '../types';
 import { getLocalDateString } from './stats';
 
-export type AuxiliaryKind = 'partner' | 'random-flight';
+export type AuxiliaryKind = 'partner' | 'random-flight' | 'bus';
 
 export function focusRecordId(mode: FocusModeType, startedAt: number) {
   return `focus-${mode}-${startedAt}`;

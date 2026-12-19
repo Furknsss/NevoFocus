@@ -1,7 +1,7 @@
 import type { Point } from './worldCatalog';
 
-export const FLIGHT_SCAN_MS = 3900;
-export const AIRPORT_HOLD_MS = 1750;
+export const FLIGHT_SCAN_MS = 1060;
+export const AIRPORT_HOLD_MS = 570;
 export const PARTNER_SCAN_MS = 3600;
 export type AirframeState = 'airborne' | 'paused' | 'arrived';
 export type Airframe = { progress: number; state: AirframeState; deadline?: number; totalMs?: number };
@@ -53,4 +53,21 @@ export function frameFlightProgress(airframe: Airframe, now: number): number {
     return flightProgress(Math.max(0, airframe.deadline - now), airframe.totalMs);
   }
   return clamp01(airframe.progress);
+}
+
+// This is the exact equirectangular projection used by world-v2.webp.
+// The marker tip and route share these coordinates, including at the date line.
+export function airportAtlasPoint({ lat, lon }: Point) {
+  return { x: (lon + 180) / 360, y: (90 - lat) / 180 };
+}
+
+export function airportAtlasArc(from: Point, to: Point): string {
+  let last = from.lon, lon = from.lon;
+  return Array.from({ length: 51 }, (_, i) => {
+    const at = greatCirclePoint(from, to, i / 50);
+    lon += ((at.lon - last + 540) % 360 + 360) % 360 - 180;
+    last = at.lon;
+    const { x, y } = airportAtlasPoint({ lat: at.lat, lon });
+    return `${(x * 1000).toFixed(3)},${(y * 500).toFixed(3)}`;
+  }).join(' ');
 }

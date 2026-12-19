@@ -30,13 +30,55 @@ const namePools: [string[], string[]][] = [
   [['MY', 'ID', 'BN'], ['Amir', 'Ayu', 'Nadia', 'Rani', 'Dian', 'Amin', 'Lina', 'Riz', 'Farah', 'Rina', 'Nisa', 'Dara']],
   [['DE', 'AT', 'CH'], ['Leni', 'Emil', 'Mila', 'Finn', 'Frida', 'Theo', 'Lea', 'Mats', 'Nora', 'Lina', 'Lotta', 'Noah']],
 ];
+// Country-keyed display names for fictional companions, not identity or nationality claims.
+// Smaller/unspecified territories receive a neutral alias rather than a mismatched personal name.
+const regionalNames: [string, string[]][] = [
+  ['IT SM VA', ['Luca','Giulia','Sofia','Matteo','Chiara','Elena','Marta','Andrea','Marco','Francesca','Elisa','Leonardo']],
+  ['GB IE US CA AU NZ GG JE IM GI BM FK KY TC VG AI MS SH AG BB BS BZ DM GD GY JM KN LC TT VC', ['Alex','Riley','Maya','Charlie','Sam','Jordan','Avery','Ellis','Casey','Robin','Grace','Jamie']],
+  ['NL AW CW SX BQ', ['Noor','Sanne','Finn','Daan','Jules','Liv','Mila','Lotte','Bo','Fleur','Lars','Robin']],
+  ['CZ SK', ['Eliška','Adéla','Jakub','Nina','Tereza','Tomáš','Martin','Ema','Lucie','Samuel','Anna','Daniel']],
+  ['PL', ['Zofia','Ola','Kasia','Ania','Jakub','Kacper','Maja','Lena','Hania','Michał','Oliwia','Jan']],
+  ['HU', ['Réka','Zsófi','Eszter','Dóra','Bence','Ádám','Máté','Janka','Nóra','Levente','Áron','Lili']],
+  ['RO MD', ['Andrei','Ioana','Ana','Vlad','Daria','Radu','Mara','Alex','Ilinca','Matei','Violeta','Sorina']],
+  ['GR CY', ['Eleni','Nikos','Sofia','Maria','Alexis','Irene','Dimitri','Anna','Petros','Danae','Katerina','Thalia']],
+  ['HR BA RS ME SI MK', ['Ana','Luka','Mila','Nikola','Sara','Marko','Ema','Ivana','Lena','Lana','Tara','Nina']],
+  ['AL XK', ['Era','Arta','Drita','Elira','Ema','Ardi','Besnik','Luan','Besa','Dren','Diona','Rina']],
+  ['BG', ['Mila','Elena','Iva','Kalina','Viktor','Nikolay','Teodora','Vanya','Sofia','Yana','Boris','Ivan']],
+  ['RU BY UA', ['Mila','Sasha','Olena','Katya','Sofia','Misha','Irina','Vera','Nadia','Daria','Anna','Liza']],
+  ['EE LV LT', ['Marta','Rūta','Milda','Ieva','Aina','Lina','Tomas','Emilija','Laura','Sander','Kaisa','Elza']],
+  ['GE', ['Nino','Tamar','Giorgi','Ana','Mariam','Dato','Luka','Elene','Salome','Saba','Natia','Keti']],
+  ['AM', ['Ani','Aram','Mariam','Nare','Lilit','Arman','Narek','Sona','Anahit','Gor','Lia','Lusine']],
+  ['IR AF', ['Sara','Yasmin','Nika','Roya','Arman','Omid','Mina','Darya','Laleh','Sahar','Dara','Maryam']],
+  ['KZ KG UZ TJ TM', ['Amina','Aziza','Dina','Amir','Aida','Timur','Kamila','Alina','Malika','Said','Dana','Sabina']],
+  ['IL', ['Noa','Yael','Ari','Lior','Neta','Tamar','Shira','Eden','Tali','Eli','Adi','Maya']],
+  ['PS LY SD SS MR SO KM DJ EH YE SY BH', ['Amal','Nour','Salma','Rania','Rami','Hana','Samir','Mariam','Layla','Amir','Amina','Sami']],
+  ['CN TW HK MO', ['Lin','Mei','Lan','Wei','Jia','Xinyi','Yun','Chen','Ning','Yan','Ling','Yu']],
+  ['MN', ['Nomin','Anu','Bolor','Tuya','Saruul','Naran','Bat','Enkh','Od','Tsolmon','Maral','Anar']],
+  ['TH', ['Mali','Dao','Nok','Fah','Kwan','Pim','Ploy','Nam','Aom','Bua','Nan','Fon']],
+  ['VN', ['Linh','Minh','An','Trang','Hà','Lan','Anh','Mai','Huy','Ngọc','Thảo','Phương']],
+  ['KH LA MM', ['Dara','Vanna','Sophea','Bopha','Kham','Noy','May','Su','Lin','Mya','Mali','Chenda']],
+  ['PH', ['Mika','Luna','Gab','Paolo','Mia','Rica','Jules','Ana','Kiko','Isabel','Lia','Nico']],
+  ['SG', ['Mei','Aisha','Arjun','Nur','Kai','Jia','Liyana','Wei','Anya','Dinesh','Lin','Amir']],
+  ['MV BT', ['Aminath','Ali','Mira','Karma','Pema','Tashi','Sonam','Choki','Aisha','Dema','Lhamo','Mariam']],
+  ['ET ER', ['Hana','Sara','Selam','Eden','Mahi','Meron','Dawit','Mikael','Nahom','Rahel','Liya','Samuel']],
+  ['KE TZ UG RW BI ZM MW MZ ZW NA BW SZ LS ZA', ['Amani','Zuri','Asha','Neema','Nia','Imani','Nuru','Tari','Zola','Malaika','Tumelo','Lerato']],
+  ['NG GH LR SL GM', ['Ada','Ayo','Kofi','Ama','Kwame','Amina','Zainab','Ife','Kojo','Nana','Abena','Fatu']],
+  ['SN ML BF NE TD GN GW BJ TG CI CM CF CG CD GA GQ ST CV AO MG MU SC', ['Aïcha','Mariama','Moussa','Nia','Amina','Amadou','Fatou','Awa','Inès','Solange','André','Emile']],
+  ['PR DO CU GT HN SV NI PA CR CO EC VE PE BO PY UY GY MX AR CL ES AD', ['Lucía','Sofía','Mateo','Álex','Irene','Nico','Vera','Gael','Alma','Daniela','Hugo','Valeria']],
+  ['HT GP MQ GF NC PF RE YT WF MC', ['Camille','Jules','Léa','Sacha','Inès','Lou','Nina','Émile','Lina','Noé','Clara','Hugo']],
+  ['FJ WS TO TV KI NR MH FM PW PG SB VU CK NU AS GU MP TK', ['Lani','Mika','Leilani','Moana','Tala','Kai','Lina','Malia','Tasi','Ari','Mele','Nia']],
+  ['FO GL AX SJ', ['Freja','Eira','Maja','Ane','Liv','Alva','Nivi','Sanna','Iben','Noor','Sofia','Elin']],
+  ['MT', ['Maya','Luca','Mia','Julia','Elena','Matteo','Marta','Lia','Daniel','Sofia','Ella','Emma']],
+  ['LI', ['Leni','Mila','Finn','Theo','Lea','Mats','Laura','Lara','Anna','Emil','Lina','Nina']],
+];
 const globalNames = ['Ari','Sam','Mika','Eli','Nina','Kai','Nora','Maya','Milo','Alex','Luna','Robin','Rio','Lea','Kim','Mira','Rae','Noa','Mia','Zoe','Lio','Sky','Remy','Ava','Ira','Eden','June','Nia','Jules','Sol','Nova','Aya'];
 export function createWorldPartner(cities: readonly WorldCity[], recentCities: readonly string[],
   recentCountries: readonly string[], recentNames: readonly string[], random = Math.random): Partner {
   const differentCities = preferFresh(cities, (c) => c.id, recentCities);
   const city = drawCountryBalanced(preferFresh(differentCities, (c) => c.country, recentCountries), random);
-  const localNames = namePools.find(([countries]) => countries.includes(city.country))?.[1];
-  const pool = localNames?.some((name) => !recentNames.includes(name)) ? localNames : [...(localNames ?? []), ...globalNames];
+  const localNames = namePools.find(([countries]) => countries.includes(city.country))?.[1]
+    ?? regionalNames.find(([countries]) => countries.split(' ').includes(city.country))?.[1];
+  const pool = localNames ?? globalNames;
   const name = draw(preferFresh(pool, (x) => x, recentNames), random);
   return {
     name, city: city.name, country: countryLabel(city.country), lat: city.lat, lon: city.lon,

@@ -1,0 +1,18 @@
+.bw-cabin{position:relative;isolation:isolate;width:100%;aspect-ratio:1.98;min-height:122px;max-height:260px;overflow:hidden;border-radius:17px;background:linear-gradient(138deg,#43536d,#18243e 70%);box-shadow:inset 0 0 0 1px #a3bad549,0 12px 30px #060e2377}
+.bw-frame{position:absolute;inset:7% 12% 10% 3.6%;overflow:hidden;border-radius:clamp(18px,3vw,40px);border:clamp(4px,1vw,9px) solid #687f92;box-shadow:0 10px 17px #121d35b0,inset 0 0 0 2px #d5e7f8}
+.bw-outside{position:absolute;inset:0;display:block;width:100%;height:100%;background:#8fa9b6}
+.bw-glass{position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 1px 2px 9px #2233448f;background:linear-gradient(118deg,transparent 18%,#eff9ff1f 18.4% 23%,transparent 23.5%,transparent 28%,#eef6ff16 28.3% 29.6%,transparent 30%)}
+.bw-tile{will-change:transform;animation:bw-pan var(--bw-traverse,18s) infinite linear}
+.bw-clouds{--bw-traverse:220s}.bw-ridge{--bw-traverse:74s}.bw-field{--bw-traverse:16s}.bw-pines{--bw-traverse:7s}
+.bw-lanes use{transform-origin:245px 151px;animation:bw-road 3.2s infinite linear both;will-change:transform}
+.bw-passenger{position:absolute;bottom:-4%;right:-1%;width:31%;height:87%;filter:drop-shadow(-5px 5px 9px #16203985);pointer-events:none}
+.bw-head{transform-origin:67px 105px;animation:bw-look 10s ease-in-out infinite}
+.bw-eye{transform-origin:45px 72px;animation:bw-blink 7s ease-in-out infinite}
+.bw-sign{position:absolute;z-index:2;left:7%;top:12%;display:flex;align-items:center;gap:5px;padding:5px 7px;border:1px solid #d0f2e454;border-radius:7px;background:#132d3cca;color:#f4fff1;font-size:clamp(7px,1.75vw,10px);letter-spacing:.15em;font-weight:800;white-space:nowrap}
+.bw-sign i{height:4px;width:4px;border-radius:50%;background:#d2ffe0;box-shadow:0 0 8px #91edb2}
+.bw-cabin[data-stopped=true] :is(.bw-tile,.bw-lanes use,.bw-head,.bw-eye){animation-play-state:paused}
+@keyframes bw-pan{from{transform:translateX(0)}to{transform:translateX(-480px)}}
+@keyframes bw-road{0%{transform:scale(.32);opacity:0}14%{opacity:.9}100%{transform:scale(7.4);opacity:1}}
+@keyframes bw-look{0%,100%{transform:rotate(0)}50%{transform:rotate(-3deg) translateY(-.7px)}}
+@keyframes bw-blink{0%,19%,24%,80%,85%,100%{transform:scaleY(1)}21.5%,82.5%{transform:scaleY(.15)}}
+@media(prefers-reduced-motion:reduce){.bw-tile,.bw-lanes use,.bw-head,.bw-eye{animation:none}}
