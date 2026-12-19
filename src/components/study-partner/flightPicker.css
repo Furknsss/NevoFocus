@@ -92,3 +92,8 @@
 @media (prefers-reduced-motion:reduce) {
   .rf-picker-pin i, .rf-picker-pin span { animation:none; }
 }
+.rf-picker-inset{position:absolute;z-index:2;right:5px;top:5px;width:clamp(56px,14%,92px);overflow:hidden;border-radius:9px;border:1px solid #a1d6e273;background:#163452;box-shadow:0 5px 12px #0815248a;pointer-events:none}
+.rf-picker-inset[data-side=left]{right:auto;left:5px}
+.rf-picker-inset svg{width:100%;height:auto;display:block}
+.rf-picker-inset path{fill:#80af91;stroke:#bde2b3;stroke-width:.7}
+.rf-picker-inset b{display:block;padding:3px 5px;background:#0b263c;font-size:clamp(6px,1.4vw,9px);color:#def0f7;text-align:center;letter-spacing:.08em}

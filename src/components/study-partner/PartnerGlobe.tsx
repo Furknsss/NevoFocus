@@ -16,6 +16,10 @@ function loadGlobeImage() {
   }).catch((error) => { globeImage = undefined; throw error; });
 }
 export function warmGlobeImage() { void loadGlobeImage().catch(() => {}); }
+let pendingInsets: Promise<Record<string,string>> | undefined;
+function airportInsets() {
+  return pendingInsets ??= import('./airportInsets.json').then(m=>m.default).catch(()=>{pendingInsets=undefined;return {};});
+}
 const routeSteps = 100;
 const up = new THREE.Vector3(0, 1, 0);
 const front = new THREE.Vector3(0, 0, 1);
@@ -28,6 +32,10 @@ const flatY = (lat: number) => (90 - lat) * 500 / 180;
 export function AirportAtlas({ airport, origin, leg, selecting, round }: {
   airport?: Airport; origin?: Airport; leg: 'origin' | 'arrival'; selecting: boolean; round: number;
 }) {
+  const [insets,setInsets]=useState<Record<string,string>>({});
+  const code=airport?.code;
+  useEffect(()=>{if(!code)return;let active=true;void airportInsets().then(detail=>{if(active)setInsets(detail);});return()=>{active=false;};},[code]);
+  const detail=code && insets[code];
   const pin = airport && airportAtlasPoint(airport);
   const start = origin && airportAtlasPoint(origin);
   const arc = useMemo(() => airport && origin ? airportAtlasArc(origin, airport) : null, [airport, origin]);
@@ -42,6 +50,9 @@ export function AirportAtlas({ airport, origin, leg, selecting, round }: {
         {[-1000,0,1000].map(offset => <polyline key={offset} points={arc} transform={`translate(${offset} 0)`} vectorEffect="non-scaling-stroke" />)}
         <circle cx={start.x * 1000} cy={start.y * 500} r={6} />
       </svg>}
+      {detail && pin && <div className="rf-picker-inset" data-side={pin.x>.59 && pin.y<.56?'left':'right'} aria-label="Havalimanı kıyı yakın görünümü">
+        <svg viewBox="0 0 100 68" aria-hidden="true"><path d={detail}/></svg><b>{code} · YAKIN</b>
+      </div>}
       {airport && pin && <div className="rf-picker-pin" key={`${round}/${leg}`} data-airport={airport.code}
         style={{left:`${pin.x * 100}%`,top:`${pin.y * 100}%`}} aria-hidden="true">
         <i /><span><MapPin size={30} strokeWidth={1.8} /></span>

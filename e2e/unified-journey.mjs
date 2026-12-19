@@ -32,6 +32,7 @@ try {
     await dialog.getByRole('heading', { name: 'Biletin hazır' }).waitFor({ timeout: 20000 });
     assert.equal(await dialog.locator('.rf-ticket-partner').count(), width === 800 ? 1 : 0);
     assert.equal(await dialog.locator('.rf-ticket-country').count(), 2);
+    assert.equal(await dialog.locator('.rf-picker-pin').getAttribute('data-airport'), await dialog.locator('.rf-stop').last().locator('b').innerText());
     if (process.env.NEVO_SCREENSHOTS) await page.screenshot({path: `${process.env.NEVO_SCREENSHOTS}/ticket-${width}.png`});
     await dialog.getByRole('button', { name: 'Uçağa bin ve odaklan' }).click();
     await dialog.getByText('BİNİLDİ', { exact: true }).waitFor();

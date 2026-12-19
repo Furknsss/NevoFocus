@@ -40,3 +40,8 @@ test('the 4,000+ routeable airport records all project into the map', () => {
     assert(x>=0 && x<=1 && y>=0 && y<=1);
   }
 });
+
+test('island airports missing from the overview have an actual coastline inset',async()=>{
+  const {default:insets}=await import('../src/components/study-partner/airportInsets.json');
+  for(const key of ['RUN','RRG','MLE'] as const)assert.match(insets[key], /^M[0-9]/);
+});
