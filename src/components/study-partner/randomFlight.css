@@ -70,3 +70,85 @@
 .rf-globe-tag:nth-child(2) span{color:#ffd1aa}
 
 .rf-flat-map[data-moving=true] .rf-flat-pan{transition:transform 1s linear}
+
+/* Shared flight and virtual-partner experience */
+.rf-dialog{width:min(calc(100% - 22px),820px);border-color:#779cc95c}
+.rf-dialog .sp-shell{background:radial-gradient(ellipse at 46% -15%,#304c7f,transparent 58%),#0b1220}
+.rf-dialog .sp-content{padding-inline:clamp(14px,4vw,34px)}
+.rf-dialog .sp-header{background:#0b1527e8}
+.rf-flight-visual{min-width:0}
+.rf-orbit{overflow:hidden;background:radial-gradient(ellipse at 50% 45%,#31638266,transparent 74%),#0b172c}
+.rf-ticket{background:linear-gradient(132deg,#293b58,#182741 70%,#233353);border-color:#8eacd573}
+.rf-ticket-top{background:linear-gradient(94deg,#a94442,#813d51 78%);color:#fff4ed;padding:12px 14px}
+.rf-ticket-top span{display:flex;align-items:center;gap:8px;letter-spacing:.15em}
+.rf-ticket-top i{width:1px;height:11px;background:#ffd8b982}
+.rf-ticket-top svg{color:#ffe4ce}
+.rf-ticket-bottom{position:relative;padding-block:13px}
+.rf-ticket-bottom::before,.rf-ticket-bottom::after{content:'';position:absolute;top:-6px;width:11px;height:11px;background:#10192a;border-radius:50%}
+.rf-ticket-bottom::before{left:-6px}.rf-ticket-bottom::after{right:-6px}
+.rf-ticket-partner{display:flex;align-items:center;justify-content:center;gap:7px;background:#8baefa12;color:#cfe8ff;padding:9px 10px;font-size:11px;font-weight:700}
+.rf-dialog .rf-company{margin-top:14px}
+.rf-company>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:7px}
+.rf-company button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:47px;padding:6px 8px;color:#d9e8fb;background:#112036;border:1px solid #647ea859;border-radius:12px;font-weight:750;font-size:12px;text-align:left;line-height:1.2}
+.rf-company button svg{flex:none}
+.rf-company button[aria-pressed=true]{color:#ffe2cd;border-color:#f0af8791;background:#503b36}
+.rf-boarding-stamp{position:absolute;z-index:2;top:50px;left:50%;transform:translateX(-50%) rotate(-8deg);display:flex;align-items:center;gap:5px;color:#baffdf;background:#173c37;padding:7px 10px;border:2px solid #84d6b3;border-radius:7px;letter-spacing:.18em;font-size:12px;font-weight:900;animation:rf-board .43s cubic-bezier(.17,.88,.35,1.2) both;pointer-events:none}
+@keyframes rf-board{from{opacity:0;transform:translateX(-50%) rotate(-14deg) scale(1.6)}to{opacity:1;transform:translateX(-50%) rotate(-8deg) scale(1)}}
+.rf-change{min-height:38px;font-size:12px;margin-top:0}
+.rf-cabin{min-width:0;display:grid;grid-template-columns:83px minmax(0,1fr);align-items:center;justify-items:center;gap:13px;margin:10px 12px 0;padding:11px 13px;border:1px solid #9cbef138;border-radius:17px;background:radial-gradient(ellipse at 10% -5%,#385782,transparent 68%),linear-gradient(135deg,#1f3150,#17233b);box-shadow:inset 0 1px #d9e8ff17,0 9px 18px #09102062}
+.rf-window{position:relative;width:70px;height:81px;border-radius:44% / 33%;padding:6px;background:linear-gradient(130deg,#f5dfd7,#827e99 51%,#dec0b6);box-shadow:0 8px 18px #03091592,inset 0 0 0 2px #ffeef65c}
+.rf-window-sky{height:100%;position:relative;overflow:hidden;border-radius:inherit;background:radial-gradient(circle at 70% 26%,#ffedc3 0 6%,#ffcabc50 7% 19%,transparent 42%),linear-gradient(#6686c5,#b9cef6 64%,#ffdecf);box-shadow:inset 0 0 5px #172641bd}
+.rf-cloud{position:absolute;width:42%;height:9%;border-radius:2em;background:#f8f5fff0;box-shadow:8px -3px 0 -1px #fffbffe8;animation:rf-cloud-pass 17s linear infinite}
+.rf-cloud-first{top:37%;left:5%}.rf-cloud-second{top:56%;left:38%;animation-delay:-8s}
+.rf-wing{position:absolute;right:-6%;bottom:15%;width:74%;height:30%;background:linear-gradient(165deg,#fff1e7,#717da7);clip-path:polygon(0 30%,75% 52%,88% 0,92% 8%,100% 75%,100% 100%,72% 81%)}
+@keyframes rf-cloud-pass{0%{transform:translateX(-180%)}100%{transform:translateX(210%)}}
+.rf-cabin[data-paused=true] .rf-cloud{animation-play-state:paused}
+.rf-cabin-details{display:grid;justify-items:start;gap:4px;min-width:0;width:100%}
+.rf-cabin-eyebrow{display:flex;align-items:center;gap:5px;color:#b9d8fb;font-size:9px;letter-spacing:.10em;font-weight:800}
+.rf-cabin-details strong{font-size:clamp(14px,2.3vw,18px);line-height:1.22;color:#f9fbff;overflow-wrap:anywhere}
+.rf-cabin-details small{font-size:11px;color:#ccdbec;overflow-wrap:anywhere}
+.rf-reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+.rf-reactions button{border:1px solid #8baee558;background:#789fd21a;border-radius:9px;min-width:44px;min-height:44px;color:white;font-size:16px;transition:background .18s}
+.rf-reactions button:hover{background:#97baf24d}
+.rf-reactions button:disabled{opacity:.47}
+.rf-reaction-burst{position:absolute;inset:0;pointer-events:none;display:grid;place-items:center;font-size:22px}
+.rf-reaction-burst span{grid-area:1/1;animation:rf-float .9s ease-out both}
+.rf-reaction-burst span:first-child{--rx:-34px;animation-delay:.06s}.rf-reaction-burst span:nth-child(2){--rx:4px;font-size:29px}.rf-reaction-burst span:last-child{--rx:31px;animation-delay:.12s}
+@keyframes rf-float{0%{opacity:0;transform:translate(0,20px) scale(.45)}25%{opacity:1}83%{opacity:.9}100%{opacity:0;transform:translate(var(--rx),-56px) scale(1.2)}}
+.rf-sr{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+@media(min-width:690px){
+  .rf-flight-visual[data-cabin=true]{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:12px;margin:12px 12px 0}
+  .rf-flight-visual[data-cabin=true] .rf-orbit{border:1px solid #7fa7dd30;border-radius:17px}
+  .rf-cabin{grid-template-columns:minmax(0,1fr);align-content:center;margin:0;text-align:center;padding:13px}
+  .rf-window{width:90px;height:107px}
+  .rf-cabin-details{justify-items:center}
+}
+@media(prefers-reduced-motion:reduce){
+  .rf-window .rf-cloud,.rf-boarding-stamp{animation:none}
+  .rf-reaction-burst span{animation-name:rf-reaction-fade}
+  .rf-reaction-burst span:not(:nth-child(2)){display:none}
+}
+@keyframes rf-reaction-fade{0%,65%{opacity:1}100%{opacity:0}}
+
+/* An original window-seat illustration, layered instead of loading video. */
+.rf-cabin{grid-template-columns:minmax(82px,35%) minmax(0,1fr);overflow:hidden}
+.rf-cabin-scene{width:min(100%,190px);height:93px;position:relative;display:flex;align-items:center;justify-content:center;isolation:isolate}
+.rf-cabin-scene:has(.rf-traveler){justify-content:flex-start}
+.rf-traveler{position:absolute;z-index:1;width:69px;height:auto;bottom:0;right:-7px;overflow:visible;filter:drop-shadow(0 5px 5px #0a101c91);pointer-events:none}
+.rf-traveler-head{transform-origin:68px 87px;animation:rf-watch-sky 9s ease-in-out infinite}
+.rf-traveler-eye{transform-origin:54px 59px;animation:rf-blink 7.3s linear infinite}
+.rf-cabin[data-paused=true] :is(.rf-traveler-head,.rf-traveler-eye){animation-play-state:paused}
+.rf-window{width:60px;height:77px}
+.rf-reaction-burst{z-index:3}
+@keyframes rf-watch-sky{0%,100%{transform:rotate(0)}50%{transform:rotate(-4deg) translateY(-1px)}}
+@keyframes rf-blink{0%,15%,19%,87%,91%,100%{transform:scaleY(1)}17%,89%{transform:scaleY(.18)}}
+@media(min-width:690px){
+  .rf-cabin{grid-template-columns:minmax(0,1fr)}
+  .rf-cabin-scene{height:147px;}
+  .rf-cabin-scene:has(.rf-traveler) .rf-window{margin-left:5px}
+  .rf-traveler{width:112px;right:0;bottom:0}
+  .rf-window{width:105px;height:130px;padding:8px}
+}
+@media(prefers-reduced-motion:reduce){
+  .rf-traveler-head,.rf-traveler-eye{animation:none}
+}

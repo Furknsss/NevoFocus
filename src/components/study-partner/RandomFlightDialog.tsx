@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Check, Clock3, Globe2, MapPin, Pause, Plane, Play, RotateCcw, X } from 'lucide-react';
+import { ArrowRight, Check, Clock3, Globe2, UserRound, UsersRound, MapPin, Pause, Plane, Play, RotateCcw, X } from 'lucide-react';
 import { AIRPORT_HOLD_MS, FLIGHT_SCAN_MS, flightProgress } from './flightMotion';
 import { PartnerGlobe, warmGlobeImage } from './PartnerGlobe';
-import { AIRPORT_HISTORY_KEY, ROUTE_HISTORY_KEY, flightBands, flightRemaining,
+import { AIRPORT_HISTORY_KEY, ROUTE_HISTORY_KEY, createFlightPartner, flightBands, flightRemaining,
   readableDuration, routeKey, selectRoute, type FlightBand, type Route,
 } from './randomFlightModel';
 import { countryLabel, loadAirports, readRecent, rememberRecent, type Airport } from './worldCatalog';
+import FlightCabin from './FlightCabin';
+import { NAME_HISTORY_KEY, type Partner } from './studyPartnerModel';
 import type { FocusSession } from '../../types';
 import { isAuxiliaryStorageKey, discardAuxiliary, beginAuxiliary, finishAuxiliary, newAuxiliary, readAuxiliary, toggleAuxiliary } from '../../utils/auxiliaryFocus';
 import './studyPartner.css';
@@ -29,6 +31,9 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
   const [flight, setFlight] = useState(() => readAuxiliary('random-flight', owner));
   const [route, setRoute] = useState<Route | null>(flight);
   const [phase, setPhase] = useState<Phase>(flight ? 'flying' : 'setup');
+  const [withPartner, setWithPartner] = useState(Boolean(flight?.partner));
+  const [partner, setPartner] = useState<Partner | undefined>(flight?.partner);
+  const [boarded, setBoarded] = useState(false);
   const [band, setBand] = useState<FlightBand>(flightBands[0]);
   const [now, setNow] = useState(Date.now);
   const [loading, setLoading] = useState(false);
@@ -107,6 +112,7 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
     pending.current = true;
     setLoading(true);
     setError('');
+    setBoarded(false);
     try {
       const airports = await loadAirports();
       if (!active.current) return;
@@ -116,6 +122,7 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
       rememberRecent(AIRPORT_HISTORY_KEY, [next.from.code, next.to.code], 180);
       rememberRecent(ROUTE_HISTORY_KEY, [routeKey(next.from, next.to)], 420);
       setRoute(next);
+      setPartner(withPartner ? createFlightPartner(next.to, readRecent(NAME_HISTORY_KEY)) : undefined);
       setRound((x) => x + 1);
       setPhase('origin-spin');
     } catch { if (active.current) setError('Havalimanı kataloğu yüklenemedi. Yeniden dene.'); }
@@ -124,11 +131,12 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
   function start() {
     if (!route) return;
     const stamp = Date.now();
-    const next = newAuxiliary({ ...route, deadline: stamp + route.minutes * 60_000, pausedMs: null }, 'random-flight', owner, stamp);
+    const next = newAuxiliary({ ...route, partner, deadline: stamp + route.minutes * 60_000, pausedMs: null }, 'random-flight', owner, stamp);
     if (!canStart() || !beginAuxiliary('random-flight', next, stamp)) {
       setError('Önce açık olan odak seansını bitir.'); return;
     }
-    setError(''); setFlight(next); setNow(stamp); setPhase('flying');
+    if (partner) rememberRecent(NAME_HISTORY_KEY, [partner.name], 18);
+    setError(''); setFlight(next); setNow(stamp); setBoarded(true); setPhase('flying');
   }
   function refreshFlight() {
     const latest = readAuxiliary('random-flight', owner);
@@ -158,9 +166,10 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
     <dialog ref={dialog} className="sp-dialog rf-dialog" aria-labelledby="rf-title" onCancel={(e) => { e.preventDefault(); requestClose(); }}>
       <div className="sp-shell">
         <header className="sp-header">
-          <div className="sp-brand"><Plane size={17} /> <span>NEVOFOCUS</span><span className="sp-header-divider" /><span>RASTGELE UÇUŞ</span></div>
+          <div className="sp-brand"><Plane size={17} /> <span>NEVOFOCUS</span><span className="sp-header-divider" /><span>ODAK YOLCULUĞU</span></div>
           <button type="button" className="sp-icon" onClick={requestClose} aria-label="Kapat"><X size={21} /></button>
         </header>
+        <div className="rf-flight-visual" data-cabin={isFlying}>
         <div className="rf-orbit" data-flight-phase={phase} aria-label={airframe ? 'Uçağın rota üzerindeki konumu' : undefined}>
           <div className="sp-stars" aria-hidden="true" />
           <PartnerGlobe onVisualReady={() => setVisualReady(true)} {...globePoint} scanKey={`${round}/${leg}`} scanMs={FLIGHT_SCAN_MS}
@@ -176,11 +185,14 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
           </div>}
           {visualReady && (phase === 'origin-spin' || phase === 'arrival-spin') && <div className="sp-scan-track rf-scan-track" key={phase} aria-hidden="true"><span style={{'--scan-duration': `${FLIGHT_SCAN_MS}ms`} as React.CSSProperties}/></div>}
         </div>
+          {isFlying && <FlightCabin partner={flight?.partner} paused={paused} />}
+        </div>
         <section className="sp-content rf-content">
           <div className="sp-eyebrow"><span /> {isFlying ? 'ODAK ROTASI' : phase === 'landed' ? 'İNDİ' : 'DÜNYADAN BİR ROTA'}</div>
           <h2 id="rf-title" ref={heading} tabIndex={-1} aria-live="polite">{stageCopy[phase]}</h2>
           <div className="rf-ticket" aria-label="Uçak bileti" data-flight-phase={phase}>
-            <div className="rf-ticket-top"><span>NEVO · BİNİŞ KARTI</span><Plane size={17} aria-hidden /></div>
+            <div className="rf-ticket-top"><span>NEVO AIR <i /> BİNİŞ KARTI</span><Plane size={17} aria-hidden /></div>
+            {boarded && isFlying && <span className="rf-boarding-stamp"><Check size={14} /> BİNİLDİ</span>}
             <div className="rf-route">
               <AirportField label="KALKIŞ" airport={fromVisible ? route?.from : undefined} />
               <div className="rf-ticket-line" aria-hidden><Plane size={18} /></div>
@@ -191,8 +203,16 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
                 ? <><span><Clock3 size={15} /> ≈ {readableDuration(route.minutes)}</span><span><MapPin size={15} /> {num.format(Math.round(route.distance))} km</span></>
                 : <span><Clock3 size={15} /> Uçuş süresi rota tamamlanınca belli olur.</span>}
             </div>
+            {toVisible && (flight?.partner ?? partner) && <div className="rf-ticket-partner"><UsersRound size={14} /> Sanal yol arkadaşı · {(flight?.partner ?? partner)?.name}</div>}
           </div>
           {phase === 'setup' && <>
+            <fieldset className="sp-fieldset rf-company">
+              <legend>Kiminle uçuyorsun?</legend>
+              <div>
+                <button type="button" aria-pressed={!withPartner} disabled={loading} onClick={() => setWithPartner(false)}><UserRound size={17} /><span>Tek başına</span></button>
+                <button type="button" aria-pressed={withPartner} disabled={loading} onClick={() => setWithPartner(true)}><UsersRound size={17} /><span>Sanal yol arkadaşıyla</span></button>
+              </div>
+            </fieldset>
             <fieldset className="sp-fieldset rf-bands">
               <legend>Uçuş aralığı</legend>
               <div>{flightBands.map(item => <button type="button" key={item.id} onClick={() => setBand(item)} aria-pressed={band.id === item.id}>
@@ -206,9 +226,12 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
           </>}
           {phase === 'ticket' && <>
             <p className="rf-estimate">Kuş uçuşu mesafe ve ortalama hızla hesaplanan tahmini süre. Bu bir tarifeli uçuş veya bilet değildir.</p>
-            <button type="button" className="sp-primary" onClick={start}><Plane size={18} /> Uçuşa başla</button>
+            <button type="button" className="sp-primary" onClick={start}><Plane size={18} /> Uçağa bin ve odaklan</button>
             <button type="button" className="sp-ghost" disabled={loading} onClick={() => void findRoute()}>
               <RotateCcw size={15} /> {loading ? 'Rota hazırlanıyor…' : 'Başka rota seç'}
+            </button>
+            <button type="button" className="sp-ghost rf-change" disabled={loading} onClick={() => { setRoute(null); setPartner(undefined); setPhase('setup'); }}>
+              Uçuş tercihlerini değiştir
             </button>
           </>}
           {isFlying && route && <>
@@ -228,7 +251,7 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
           </>}
           {phase === 'landed' && <>
             <p><Check size={16} className="inline" /> {readableDuration(route?.minutes ?? 0)} odaklanmayı tamamladın.</p>
-            <button type="button" className="sp-primary" onClick={() => { setRoute(null); setFlight(null); setPhase('setup'); }}>Yeni uçuş <ArrowRight size={17} /></button>
+            <button type="button" className="sp-primary" onClick={() => { setRoute(null); setFlight(null); setPartner(undefined); setBoarded(false); setPhase('setup'); }}>Yeni uçuş <ArrowRight size={17} /></button>
           </>}
           {error && <p role="alert">{error}</p>}
           {airportTotal && !isFlying && phase !== 'landed' && <div className="rf-data">{num.format(airportTotal)} havalimanı · OurAirports</div>}

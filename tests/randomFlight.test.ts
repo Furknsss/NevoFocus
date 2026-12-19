@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { distanceKm, flightBands, flightMinutes, routeKey, selectRoute, restoreFlight, flightRemaining } from '../src/components/study-partner/randomFlightModel';
+import { distanceKm, flightBands, flightMinutes, routeKey, selectRoute, restoreFlight, flightRemaining, createFlightPartner } from '../src/components/study-partner/randomFlightModel';
 import { createWorldPartner, restorePartnerSession } from '../src/components/study-partner/studyPartnerModel';
 import type { Airport, WorldCity } from '../src/components/study-partner/worldCatalog';
 
@@ -56,4 +56,30 @@ test('virtual partners rotate through genuine cities, countries and names across
     assert.deepEqual(restorePartnerSession(JSON.stringify(saved)),saved);
     names.unshift(partner.name); places.unshift(partner.cityId!); countries.unshift(partner.countryCode!);
   }
+});
+
+test('a virtual traveler belongs to the destination and avoids recently used names', () => {
+  const to = airports.find(a => a.code === 'FCO')!;
+  const first = createFlightPartner(to, [], () => 0);
+  const next = createFlightPartner(to, [first.name], () => 0);
+  assert.notEqual(next.name, first.name);
+  assert.equal(next.city, to.city);
+  assert.equal(next.country, 'İtalya');
+  assert.equal(next.cityId, 'flight-FCO');
+});
+
+test('journey storage preserves the virtual companion without changing legacy timers', () => {
+  const from = airports.find(a => a.code === 'IST')!, to = airports.find(a => a.code === 'FCO')!;
+  const distance = distanceKm(from, to), minutes = flightMinutes(distance);
+  const deadline = 1700000000000 + minutes * 60_000;
+  const base = { from, to, distance, minutes, deadline, pausedMs: null };
+  const partner = createFlightPartner(to, [], () => 0.5);
+  const active = restoreFlight(JSON.stringify({ ...base, partner }));
+  assert.deepEqual(active?.partner, partner);
+  assert.equal(active?.deadline, deadline);
+  const paused = restoreFlight(JSON.stringify({ ...base, deadline: null, pausedMs: 13_000, partner }));
+  assert.equal(paused?.partner?.name, partner.name);
+  assert.equal(paused && flightRemaining(paused, 0), 13_000);
+  assert.equal(restoreFlight(JSON.stringify(base))?.partner, undefined);
+  assert.equal(restoreFlight(JSON.stringify({ ...base, partner: { ...partner, cityId: 'flight-JFK' } }))?.partner, undefined);
 });
