@@ -620,6 +620,14 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
             </p>
           </section>
 
+          {renderUnifiedTaskTimerBar(
+            'Odaklanmaya Başla',
+            'bg-[#ff5500] hover:bg-[#ff6728] border border-[#ff7c43]/25 shadow-[0_8px_30px_rgba(255,85,0,0.14)]'
+          )}
+          <p className="text-center text-[11px] text-neutral-500 pb-2">
+            Çalışırken süre, mola ve duraklatma kontrolleri tek ekranda kalır.
+          </p>
+
           <button type="button" onClick={() => { soundEngine.playClick(); setPartnerOpen(true); }}
             className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border border-sky-300/25 bg-[#0e192c] p-3 text-left transition hover:border-sky-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200 sm:gap-5 sm:px-5">
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-r from-cyan-400/12 via-transparent to-indigo-400/15" />
@@ -653,14 +661,6 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
           {randomFlightOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Uçuş ekranı hazırlanıyor…</p>}>
             <RandomFlightDialog onClose={() => setRandomFlightOpen(false)} />
           </Suspense>}
-
-          {renderUnifiedTaskTimerBar(
-            'Odaklanmaya Başla',
-            'bg-[#ff5500] hover:bg-[#ff6728] border border-[#ff7c43]/25 shadow-[0_8px_30px_rgba(255,85,0,0.14)]'
-          )}
-          <p className="text-center text-[11px] text-neutral-500 pb-2">
-            Çalışırken süre, mola ve duraklatma kontrolleri tek ekranda kalır.
-          </p>
         </div>
       )}
     </div>
