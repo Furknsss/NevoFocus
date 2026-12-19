@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, startTransition } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, startTransition, lazy, Suspense } from 'react';
 import {
   FocusModeType,
   FocusSession,
@@ -34,7 +34,7 @@ import {
   getCurrentWeekKey,
   getCurrentMonthKey,
 } from './utils/stats';
-import { AUXILIARY_CHANGED, auxiliaryKinds, finishAuxiliary, isAuxiliaryStorageKey, readAuxiliary } from './utils/auxiliaryFocus';
+import { AUXILIARY_CHANGED, auxiliaryKinds, auxiliaryRemainingMs, finishAuxiliary, isAuxiliaryStorageKey, readAuxiliary } from './utils/auxiliaryFocus';
 import { minimizedFocusRecord, type AuxiliaryKind } from './utils/focusSessionRecord';
 import { getDefaultSubjectsForTrack } from './utils/subjects';
 import { ALL_AIRPORTS, TURKEY_AIRPORTS, WORLD_AIRPORTS } from './utils/airports';
@@ -101,6 +101,8 @@ import {
 import { Flame, X, Download } from 'lucide-react';
 import { isNativeFocusAvailable, nativeFocus } from './services/nativeFocus';
 import { isAndroidNativeAuth, signOutNativeGoogle } from './services/nativeGoogleAuth';
+
+const BusJourneyDialog = lazy(() => import('./components/study-partner/BusJourneyDialog'));
 
 export default function App() {
   const [currentTab, setCurrentTab] = useState<'focus' | 'tasks' | 'stats' | 'rooms' | 'students'>('focus');
@@ -180,6 +182,28 @@ export default function App() {
   const [auxiliaryActive, setAuxiliaryActive] = useState<AuxiliaryKind[]>([]);
   const auxiliaryOwner = isGuestMode ? 'guest' : currentUser?.uid || (!isAuthChecking ? profile.userId : '') || null;
   const regularFocusBusy = Boolean(isSessionActive || localMinimizedSession || cloudActiveSession);
+  const busOwner = isGuestMode ? 'guest' : !isAuthChecking ? currentUser?.uid ?? null : null;
+  const [busView, setBusView] = useState<{owner:string; resumeId?:string} | null>(null);
+  const closeBus = useCallback(() => setBusView(null), []);
+  const showBus = useCallback(() => { if (busOwner) setBusView({owner:busOwner}); }, [busOwner]);
+  useEffect(() => {
+    if (!busOwner || regularFocusBusy) return;
+    const restore = () => {
+      const now = Date.now();
+      const active = readAuxiliary('bus', busOwner, now);
+      if (!active || auxiliaryRemainingMs(active, now) <= 0) return;
+      setBusView(view => view?.owner === busOwner ? view : { owner: busOwner, resumeId: active.tracking.id });
+    };
+    const onVisibility = () => { if (!document.hidden) restore(); };
+    restore();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', restore);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', restore);
+    };
+  }, [busOwner, regularFocusBusy]);
+  useEffect(() => { setBusView(view => view && view.owner !== busOwner ? null : view); }, [busOwner]);
 
   // Modals state
   const [isAudioModalOpen, setIsAudioModalOpen] = useState<boolean>(false);
@@ -1537,6 +1561,7 @@ export default function App() {
                 regularFocusBusy={regularFocusBusy}
                 auxiliaryOwner={auxiliaryOwner}
                 auxiliaryActive={auxiliaryActive}
+                onOpenBus={showBus}
                 onRecordFocus={recordFocusSession}
                 canStartAuxiliary={() => !regularFocusBusy}
                 selectedTreeSpecies={selectedTreeSpecies}
@@ -1716,9 +1741,13 @@ export default function App() {
         </div>
       )}
 
+      {busOwner && busView?.owner === busOwner && !regularFocusBusy &&
+        <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-[#0a101c] text-white">Otobüs yolculuğu açılıyor…</div>}>
+          <BusJourneyDialog key={busOwner} owner={busOwner} resumeId={busView.resumeId} canStart={() => !regularFocusBusy} onRecord={recordFocusSession} onClose={closeBus} />
+        </Suspense>}
       {/* Multi-Device & Minimized Floating Mini Focus Pill (Matches User Photo) */}
       {auxiliaryActive.length > 0 && currentTab !== 'focus' && !regularFocusBusy && (
-        <button type="button" onClick={() => setCurrentTab('focus')}
+        <button type="button" onClick={() => auxiliaryActive.includes('bus') ? showBus() : setCurrentTab('focus')}
           className="fixed right-4 bottom-24 z-40 rounded-full border border-sky-300/30 bg-slate-950 px-4 py-2.5 text-xs font-semibold text-sky-100 sm:bottom-6">
           Açık odak seansına dön
         </button>

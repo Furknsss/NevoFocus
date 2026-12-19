@@ -29,7 +29,6 @@ import { WeeklyFocusCard } from './WeeklyFocusCard';
 import type { AuxiliaryKind } from '../utils/focusSessionRecord';
 
 const StudyPartnerDialog = lazy(() => import('./study-partner/StudyPartnerDialog'));
-const BusJourneyDialog = lazy(() => import('./study-partner/BusJourneyDialog'));
 const TravelChooser = lazy(() => import('./study-partner/TravelChooser'));
 const RandomFlightDialog = lazy(() => import('./study-partner/RandomFlightDialog'));
 
@@ -56,6 +55,7 @@ interface DedicatedModeScreenProps {
   regularFocusBusy: boolean;
   auxiliaryOwner: string | null;
   auxiliaryActive: AuxiliaryKind[];
+  onOpenBus: () => void;
   onRecordFocus: (session: FocusSession) => void;
   canStartAuxiliary: () => boolean;
   selectedTreeSpecies?: string;
@@ -80,20 +80,19 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
   timerType,
   onChangeTimerType,
   onAddNewTask,
-  onStartActiveSession, regularFocusBusy, auxiliaryOwner, auxiliaryActive, onRecordFocus, canStartAuxiliary,
+  onStartActiveSession, regularFocusBusy, auxiliaryOwner, auxiliaryActive, onOpenBus, onRecordFocus, canStartAuxiliary,
   selectedTreeSpecies: propSelectedTreeSpecies,
   onSelectTreeSpecies,
 }) => {
   const [partnerOpen, setPartnerOpen] = useState(false);
   const [chooserOpen, setChooserOpen] = useState(false);
-  const [busOpen, setBusOpen] = useState(false);
   const [randomFlightOpen, setRandomFlightOpen] = useState(false);
   const busy = regularFocusBusy || auxiliaryActive.length > 0;
   const openJourney = () => {
     soundEngine.playClick();
     if (auxiliaryActive.includes('partner')) setPartnerOpen(true);
     else if (auxiliaryActive.includes('random-flight')) setRandomFlightOpen(true);
-    else if (auxiliaryActive.includes('bus')) setBusOpen(true);
+    else if (auxiliaryActive.includes('bus')) onOpenBus();
     else setChooserOpen(true);
   };
   const [selectedPeak, setSelectedPeak] = useState('Kaçkar Zirvesi (3,937m)');
@@ -354,7 +353,7 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
         <div className="mb-5 rounded-2xl border border-sky-300/20 bg-slate-900 p-3 text-sm text-sky-100">
           {auxiliaryActive.includes('partner') && <button type="button" onClick={() => setPartnerOpen(true)} className="block p-2 font-semibold">Ortak Masa’ya dön</button>}
           {auxiliaryActive.includes('random-flight') && <button type="button" onClick={() => setRandomFlightOpen(true)} className="block p-2 font-semibold">Rastgele Uçuş’a dön</button>}
-          {auxiliaryActive.includes('bus') && <button type="button" onClick={() => setBusOpen(true)} className="block p-2 font-semibold">Otobüse dön</button>}
+          {auxiliaryActive.includes('bus') && <button type="button" onClick={() => onOpenBus()} className="block p-2 font-semibold">Otobüse dön</button>}
         </div>
       )}
 
@@ -682,12 +681,9 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
       {auxiliaryOwner && !regularFocusBusy && chooserOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Seçenekler hazırlanıyor…</p>}>
         <TravelChooser onClose={() => setChooserOpen(false)} onSelect={(kind) => {
           setChooserOpen(false);
-          if (kind === 'bus') setBusOpen(true);
+          if (kind === 'bus') onOpenBus();
           else setRandomFlightOpen(true);
         }} />
-      </Suspense>}
-      {auxiliaryOwner && !regularFocusBusy && busOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Türkiye haritası hazırlanıyor…</p>}>
-        <BusJourneyDialog key={auxiliaryOwner} owner={auxiliaryOwner} canStart={canStartAuxiliary} onRecord={onRecordFocus} onClose={() => setBusOpen(false)} />
       </Suspense>}
       {auxiliaryOwner && !regularFocusBusy && randomFlightOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Uçuş ekranı hazırlanıyor…</p>}>
         <RandomFlightDialog key={auxiliaryOwner} owner={auxiliaryOwner} canStart={canStartAuxiliary} onRecord={onRecordFocus} onClose={() => setRandomFlightOpen(false)} />
