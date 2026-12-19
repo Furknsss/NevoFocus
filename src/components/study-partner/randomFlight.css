@@ -152,3 +152,9 @@
 @media(prefers-reduced-motion:reduce){
   .rf-traveler-head,.rf-traveler-eye{animation:none}
 }
+.rf-active-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;border:1px solid #8eaccb49;border-radius:14px;padding:10px 12px;margin:0 0 13px;background:#102035}
+.rf-active-meter{display:grid;gap:4px;min-width:0}
+.rf-active-meter>span{color:#b7cdec;font-size:9px;font-weight:800;letter-spacing:.12em}
+.rf-active-controls .rf-clock{margin:0;text-align:left;font-size:clamp(26px,6vw,42px);line-height:1.05}
+.rf-active-controls .rf-progress{margin:1px 0 0;width:100%;height:5px}
+.rf-active-controls .sp-secondary{margin:0;white-space:nowrap;padding-inline:10px;font-size:12px}

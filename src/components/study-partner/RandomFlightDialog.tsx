@@ -190,6 +190,18 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
         <section className="sp-content rf-content">
           <div className="sp-eyebrow"><span /> {isFlying ? 'ODAK ROTASI' : phase === 'landed' ? 'İNDİ' : 'DÜNYADAN BİR ROTA'}</div>
           <h2 id="rf-title" ref={heading} tabIndex={-1} aria-live="polite">{stageCopy[phase]}</h2>
+          {isFlying && <div className="rf-active-controls">
+            <div className="rf-active-meter">
+              <span>KALAN ODAK SÜRESİ</span>
+            <div className="sp-clock rf-clock" role="timer" aria-label="Kalan uçuş süresi">{clock}</div>
+            <div className="sp-progress rf-progress" role="progressbar" aria-label="Uçuş ilerlemesi" aria-valuenow={Math.round(progress * 100)}>
+              <span style={{ transform: `scaleX(${progress})` }} />
+            </div>
+            </div>
+            {!showExit && <button type="button" className="sp-secondary" onClick={togglePause}>
+              {paused ? <Play size={16} /> : <Pause size={16} />} {paused ? 'Devam et' : 'Mola ver'}
+            </button>}
+          </div>}
           <div className="rf-ticket" aria-label="Uçak bileti" data-flight-phase={phase}>
             <div className="rf-ticket-top"><span>NEVO AIR <i /> BİNİŞ KARTI</span><Plane size={17} aria-hidden /></div>
             {boarded && isFlying && <span className="rf-boarding-stamp"><Check size={14} /> BİNİLDİ</span>}
@@ -235,19 +247,13 @@ export default function RandomFlightDialog({ onClose, owner, canStart, onRecord 
             </button>
           </>}
           {isFlying && route && <>
-            <div className="sp-clock rf-clock" role="timer" aria-label="Kalan uçuş süresi">{clock}</div>
-            <div className="sp-progress rf-progress" role="progressbar" aria-label="Uçuş ilerlemesi" aria-valuenow={Math.round(progress * 100)}>
-              <span style={{ transform: `scaleX(${progress})` }} />
-            </div>
             {showExit ? <div className="sp-exit" role="group" aria-label="Uçuş seçenekleri">
               <b>{paused ? 'Uçuş molada.' : 'Uçuş devam ediyor.'}</b>
               <button type="button" className="sp-secondary" onClick={onClose}>Arka planda bırak</button>
               <button type="button" className="sp-ghost sp-danger" onClick={() => { if (flight) finishAuxiliary('random-flight', flight, Date.now(), true, onRecord); onClose(); }}>Uçuşu bitir ve süreyi kaydet</button>
             <button type="button" className="sp-ghost" onClick={() => { if (flight) discardAuxiliary('random-flight', flight); onClose(); }}>Kaydetmeden çık</button>
               <button type="button" className="sp-ghost" onClick={() => setShowExit(false)}>Vazgeç</button>
-            </div> : <button type="button" className="sp-secondary" onClick={togglePause}>
-              {paused ? <Play size={16} /> : <Pause size={16} />} {paused ? 'Devam et' : 'Mola ver'}
-            </button>}
+            </div> : null}
           </>}
           {phase === 'landed' && <>
             <p><Check size={16} className="inline" /> {readableDuration(route?.minutes ?? 0)} odaklanmayı tamamladın.</p>

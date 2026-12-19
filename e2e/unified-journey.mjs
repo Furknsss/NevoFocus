@@ -36,6 +36,10 @@ try {
     await dialog.getByText('BİNİLDİ', { exact: true }).waitFor();
     await dialog.getByRole('timer', { name:'Kalan uçuş süresi' }).waitFor();
     const cabin = dialog.getByRole('complementary', { name: 'Odak kabini' });
+    assert.equal(await cabin.locator('.rf-traveler').count(), width === 800 ? 1 : 0);
+    const timerRect = await dialog.getByRole('timer').boundingBox();
+    const dialogRect = await dialog.boundingBox();
+    assert(timerRect.y + timerRect.height < dialogRect.y + dialogRect.height);
     if (width === 800) {
       await cabin.getByRole('button', { name: 'Enerji' }).click();
       await cabin.getByRole('status').getByText('Enerji tepkisi gösterildi.').waitFor();
