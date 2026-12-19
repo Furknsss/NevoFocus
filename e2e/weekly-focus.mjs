@@ -35,7 +35,8 @@ try {
   await summary.getByText('1 seans').waitFor();
   await summary.click();
   await page.getByText('Odak İstatistikleri & Zaman Çizelgesi').waitFor();
-  await page.getByText('Ortak Masa', { exact: true }).first().waitFor();
+  await page.getByRole('heading', { name: 'O Günün Seans Geçmişi (1)' }).waitFor();
+  await page.getByText(/· Ortak Masa/).first().waitFor();
   console.log('Tablet viewport: isolated guest cache, real partner session, weekly update, reload, and Stats link verified.');
 } finally {
   await browser.close();
