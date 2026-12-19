@@ -735,6 +735,7 @@ export const StatisticsView = React.memo<StatisticsViewProps>(({
                               <p className="text-xs font-bold text-white leading-tight truncate">
                                 {s.subjectName}
                               </p>
+                              {s.endedEarly && <span className="text-[9px] text-neutral-400">Erken bitirildi</span>}
                               {isLongSession && (
                                 <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-medium shrink-0">
                                   Uzun Seans
@@ -750,7 +751,7 @@ export const StatisticsView = React.memo<StatisticsViewProps>(({
 
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="text-xs font-mono font-bold text-[#ff5500]">
-                            {sessionMinutes >= 60
+                            {s.completedSeconds < 60 ? `${s.completedSeconds} sn` : sessionMinutes >= 60
                               ? `${Math.floor(sessionMinutes / 60)} sa ${sessionMinutes % 60} dk`
                               : `${sessionMinutes} dk`}
                           </span>

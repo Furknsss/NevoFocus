@@ -178,7 +178,13 @@ export async function syncAllToFirestore(
   options?: { allowEmptyOverwrite?: boolean }
 ): Promise<SyncResult> {
   const currentProfile = profile || getStoredProfile();
-  const { uid, email } = resolveSyncIdentity(user, currentProfile);
+  const account = auth.currentUser;
+  if (!account || (user && account.uid !== user.uid)) return {
+    success: false, sessionsUploaded: 0, tasksUploaded: 0,
+    message: 'Bulut yedeklemesi için kendi hesabınla giriş yap.', timestamp: Date.now(),
+  };
+  const { uid } = account;
+  const email = (account.email || '').trim().toLowerCase();
 
   try {
     const deletedSessionSet = new Set(getDeletedSessionIds());
@@ -186,45 +192,29 @@ export async function syncAllToFirestore(
 
     // Combine passed arrays with localStorage so nothing is ever lost
     const localSessions = getStoredSessions();
+    const belongsHere = (id?: string) => !id || id === 'guest' || id === uid;
     const sessionMap = new Map<string, FocusSession>();
     for (const s of localSessions) {
-      if (s && s.id && !deletedSessionSet.has(s.id)) sessionMap.set(s.id, s);
+      if (s && s.id && belongsHere(s.userId) && !deletedSessionSet.has(s.id)) sessionMap.set(s.id, s);
     }
     for (const s of sessions || []) {
-      if (s && s.id && !deletedSessionSet.has(s.id)) sessionMap.set(s.id, s);
+      if (s && s.id && belongsHere(s.userId) && !deletedSessionSet.has(s.id)) sessionMap.set(s.id, s);
     }
 
     const localTasks = getStoredTasks();
     const taskMap = new Map<string, FocusTask>();
     for (const t of localTasks) {
-      if (t && t.id && !deletedTaskSet.has(t.id)) taskMap.set(t.id, t);
+      if (t && t.id && belongsHere(t.userId) && !deletedTaskSet.has(t.id)) taskMap.set(t.id, t);
     }
     for (const t of tasks || []) {
-      if (t && t.id && !deletedTaskSet.has(t.id)) taskMap.set(t.id, t);
+      if (t && t.id && belongsHere(t.userId) && !deletedTaskSet.has(t.id)) taskMap.set(t.id, t);
     }
 
-    // Protection: If this device currently has 0 sessions and 0 tasks (e.g. brand new tablet login),
-    // pull existing cloud sessions first so we don't overwrite cloud stats with 0!
-    if (sessionMap.size === 0 && taskMap.size === 0 && !options?.allowEmptyOverwrite) {
-      try {
-        const sharedSnap = await fetchDocFresh(doc(db, 'test', 'backup_latest_shared'));
-        if (sharedSnap.exists()) {
-          const sharedData = sharedSnap.data();
-          if (Array.isArray(sharedData?.sessions) && sharedData.sessions.length > 0) {
-            for (const s of sharedData.sessions) {
-              if (s && s.id && !deletedSessionSet.has(s.id)) sessionMap.set(s.id, s);
-            }
-          }
-          if (Array.isArray(sharedData?.tasks) && sharedData.tasks.length > 0) {
-            for (const t of sharedData.tasks) {
-              if (t && t.id && !deletedTaskSet.has(t.id)) taskMap.set(t.id, t);
-            }
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }
+    // Empty new devices must restore their own data before publishing stats.
+    if (sessionMap.size === 0 && taskMap.size === 0 && !options?.allowEmptyOverwrite) return {
+      success: true, sessionsUploaded: 0, tasksUploaded: 0,
+      message: 'Cihazda yedeklenecek yeni kayıt yok.', timestamp: Date.now(),
+    };
 
     const mergedSessions = Array.from(sessionMap.values()).sort(
       (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
@@ -232,10 +222,6 @@ export async function syncAllToFirestore(
     const mergedTasks = Array.from(taskMap.values()).sort(
       (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
     );
-
-    // Save merged back to localStorage
-    if (mergedSessions.length > 0) setAllStoredSessions(mergedSessions);
-    if (mergedTasks.length > 0) setAllStoredTasks(mergedTasks);
 
     // 1. Sync User Profile doc
     const userDocRef = doc(db, 'users', uid);
@@ -308,8 +294,6 @@ export async function syncAllToFirestore(
       totalFocusHours: Math.max(computedTotalHours, currentProfile.totalFocusHours || 0),
       streakDays: Math.max(computedStreak, currentProfile.currentStreakDays || 0),
       currentStreakDays: Math.max(computedStreak, currentProfile.currentStreakDays || 0),
-      cloudSessionsSnapshot: mergedSessions.slice(0, 300),
-      cloudTasksSnapshot: mergedTasks.slice(0, 300),
       deletedSessionIds: Array.from(deletedSessionSet),
       deletedTaskIds: Array.from(deletedTaskSet),
       isOnline: true,
@@ -365,38 +349,8 @@ export async function syncAllToFirestore(
 
     // 4. Write cross-device backup envelopes so tablet/phone/PC always find the backup
     // even if logged in via a different provider (Google vs Email) or before auth popup
-    const backupEnvelope = {
-      uid,
-      email,
-      profile: profilePayload,
-      sessions: mergedSessions.slice(0, 400),
-      tasks: mergedTasks.slice(0, 400),
-      deletedSessionIds: Array.from(deletedSessionSet),
-      deletedTaskIds: Array.from(deletedTaskSet),
-      updatedAt: Date.now(),
-    };
-
-    const envelopePromises: Promise<any>[] = [
-      safeSetDoc(doc(db, 'test', `backup_uid_${uid}`), backupEnvelope, { merge: true }),
-    ];
-
-    if (email) {
-      envelopePromises.push(
-        safeSetDoc(doc(db, 'test', `backup_email_${sanitizeEmailKey(email)}`), backupEnvelope, {
-          merge: true,
-        })
-      );
-    }
-
-    // Always update the shared latest backup if we have data or user explicitly backed up
-    if (mergedSessions.length > 0 || mergedTasks.length > 0 || currentProfile.name !== 'Öğrenci') {
-      envelopePromises.push(
-        safeSetDoc(doc(db, 'test', 'backup_latest_shared'), backupEnvelope, { merge: true })
-      );
-    }
-
-    await Promise.all(envelopePromises);
-
+    // The account-scoped collections are the source of truth. Never copy
+    // individual session or task data into the legacy shared test documents.
     const now = Date.now();
     setLastSyncTime(now);
 
@@ -471,9 +425,16 @@ export async function restoreAllFromFirestore(
   profile?: UserProfile;
   message: string;
 }> {
-  const currentProfile = getStoredProfile();
-  const { uid, email: resolvedEmail } = resolveSyncIdentity(user, currentProfile);
-  const targetEmail = (overrideEmail || resolvedEmail || '').trim().toLowerCase();
+  const account = auth.currentUser;
+  if (!account || (user && account.uid !== user.uid)) return {
+    success: false, sessions: [], tasks: [], message: 'Bulut kayıtlarını geri yüklemek için kendi hesabınla giriş yap.',
+  };
+  const { uid } = account;
+  const ownEmail = (account.email || '').trim().toLowerCase();
+  if (overrideEmail?.trim() && overrideEmail.trim().toLowerCase() !== ownEmail) return {
+    success: false, sessions: [], tasks: [], message: 'Bu e-posta için o hesaba giriş yapman gerekiyor.',
+  };
+  const targetEmail = account.emailVerified ? ownEmail : '';
 
   try {
     const cloudSessions: FocusSession[] = [];
@@ -574,7 +535,8 @@ export async function restoreAllFromFirestore(
       try {
         const uidEnvSnap = await fetchDocFresh(doc(db, 'test', `backup_uid_${uid}`));
         if (uidEnvSnap.exists()) {
-          absorbBackupEnvelope(uidEnvSnap.data());
+          const envelope = uidEnvSnap.data();
+          if (envelope?.uid === uid) absorbBackupEnvelope(envelope);
         }
       } catch {
         // ignore
@@ -589,10 +551,12 @@ export async function restoreAllFromFirestore(
         );
         if (emailEnvSnap.exists()) {
           const envData = emailEnvSnap.data();
-          absorbBackupEnvelope(envData);
-          if (envData?.uid && !checkedUids.has(envData.uid)) {
-            checkedUids.add(envData.uid);
-            await pullUserSubcollections(envData.uid);
+          if (typeof envData?.email === 'string' && envData.email.trim().toLowerCase() === targetEmail) {
+            absorbBackupEnvelope(envData);
+            if (envData.uid && !checkedUids.has(envData.uid)) {
+              checkedUids.add(envData.uid);
+              await pullUserSubcollections(envData.uid);
+            }
           }
         }
       } catch {
@@ -600,60 +564,10 @@ export async function restoreAllFromFirestore(
       }
     }
 
-    // 3. Pull from shared cross-device backup envelope (`test/backup_latest_shared`)
-    try {
-      const sharedSnap = await fetchDocFresh(doc(db, 'test', 'backup_latest_shared'));
-      if (sharedSnap.exists()) {
-        const sharedData = sharedSnap.data();
-        const sharedEmail = (sharedData?.email || '').trim().toLowerCase();
-        // Absorb if same email, same uid, or if this tablet/device has not found any sessions yet
-        if (
-          !targetEmail ||
-          !sharedEmail ||
-          sharedEmail === targetEmail ||
-          sharedData?.uid === uid ||
-          cloudSessions.length === 0
-        ) {
-          absorbBackupEnvelope(sharedData);
-          if (sharedData?.uid && !checkedUids.has(sharedData.uid)) {
-            checkedUids.add(sharedData.uid);
-            await pullUserSubcollections(sharedData.uid);
-          }
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    // 4. Scan `users` collection for any other user docs matching email (e.g. Google login vs Email login)
-    // or fallback if cloudSessions is still empty
-    try {
-      const allUsersSnap = await fetchDocsFresh(collection(db, 'users'));
-      const candidateUids: string[] = [];
-      allUsersSnap.forEach((uDoc: any) => {
-        const uData = uDoc.data() as Record<string, any>;
-        const docEmail = (uData?.email || '').trim().toLowerCase();
-        const isEmailMatch = Boolean(targetEmail && docEmail && docEmail === targetEmail);
-        const hasSessions =
-          (Array.isArray(uData?.cloudSessionsSnapshot) && uData.cloudSessionsSnapshot.length > 0) ||
-          parseNumericField(uData?.totalFocusMinutes, 0) > 0;
-
-        if (isEmailMatch || (cloudSessions.length === 0 && hasSessions)) {
-          absorbBackupEnvelope(uData);
-          if (!checkedUids.has(uDoc.id)) {
-            candidateUids.push(uDoc.id);
-          }
-        }
-      });
-
-      for (const cUid of candidateUids) {
-        checkedUids.add(cUid);
-        await pullUserSubcollections(cUid);
-      }
-    } catch {
-      // ignore
-    }
-
+    // A sign-out/account change can happen while cloud reads are pending.
+    if (auth.currentUser?.uid !== uid) return {
+      success: false, sessions: [], tasks: [], message: 'Hesap değişti, geri yükleme durduruldu.',
+    };
     // Persist deleted IDs locally
     try {
       if (deletedSessionIds.size > 0) {

@@ -31,7 +31,7 @@ import { soundEngine } from '../utils/audio';
 import { POPULAR_AIRPORTS } from '../utils/airports';
 import { useScreenWakeLock } from '../hooks/useScreenWakeLock';
 import { auth, db, safeSetDoc, parseNumericField } from '../firebase';
-import { doc, deleteDoc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import {
   getLocalDateString,
   getCurrentWeekKey,
@@ -41,7 +41,8 @@ import {
   calculateMonthlyStatsSummary,
   calculateTotalFocusHours,
 } from '../utils/stats';
-import { saveSession, getStoredSessions } from '../utils/storage';
+import { getStoredSessions } from '../utils/storage';
+import { focusRecordFields } from '../utils/focusSessionRecord';
 import {
   backgroundFocus,
   getDeviceId,
@@ -63,6 +64,7 @@ interface ActiveFocusSessionProps {
   timerType?: 'countdown' | 'stopwatch';
   tasksList?: FocusTask[];
   onToggleTaskDone?: (taskId: string) => void;
+  onSessionRecorded: (session: FocusSession) => void;
   onSessionComplete: (session: FocusSession) => void;
   onAbandonSession: (partialSession?: FocusSession) => void;
   onToggleAudioModal: () => void;
@@ -102,6 +104,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
   timerType = 'countdown',
   tasksList = [],
   onToggleTaskDone,
+  onSessionRecorded,
   onSessionComplete,
   onAbandonSession,
   onToggleAudioModal,
@@ -336,6 +339,7 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
           selectedTaskId: selectedTaskId || null,
           selectedTaskTitle: selectedTaskTitle || null,
           updatedAt: now,
+          isActive: true,
           isFinished: false,
         };
         safeSetDoc(doc(db, 'users', userId, 'active_focus', 'current'), cloudPayload, { merge: true }).catch(() => {});
@@ -796,7 +800,6 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       if (userId) {
         const activeRef = doc(db, 'users', userId, 'active_focus', 'current');
         safeSetDoc(activeRef, { isFinished: true, isActive: false, updatedAt: Date.now() }, { merge: true }).catch(() => {});
-        deleteDoc(activeRef).catch(() => {});
         safeSetDoc(
           doc(db, 'users', userId),
           {
@@ -827,45 +830,16 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       }
     }
 
-    const now = new Date();
-    const startD = new Date(startTimeRef.current);
-    const pad = (n: number) => String(n).padStart(2, '0');
-
-    // Tamamla tuşuna basıldığında (erken de olsa) o ana kadar geçen gerçek odak süresi esas alınır
-    const actualCompletedSeconds = Math.max(1, finalFocusSecs);
-    const actualCompletedMinutes = Math.max(1, Math.round(actualCompletedSeconds / 60));
-
-    const resolvedSubjectName = selectedTaskTitle
-      ? subject.name
-      : !selectedTaskId || subject.name === 'TYT Matematik' || mode === 'clock'
-      ? 'Serbest Çalışma'
-      : subject.name;
-
-    const resolvedSubjectColor =
-      !selectedTaskId || subject.name === 'TYT Matematik' || mode === 'clock'
-        ? '#6366f1'
-        : subject.color;
-
+    const savedAt = Date.now();
+    const now = currentTimerType === 'countdown' && finalFocusSecs >= totalSeconds
+      ? savedAt - (finalFocusSecs - totalSeconds) * 1000 : savedAt;
     const session: FocusSession = {
-      id: `session-${Date.now()}`,
-      mode,
-      subjectId:
-        !selectedTaskId || subject.name === 'TYT Matematik' || mode === 'clock'
-          ? 'sub-serbest-calisma'
-          : subject.id,
-      subjectName: resolvedSubjectName,
-      subjectColor: resolvedSubjectColor,
-      plannedMinutes,
-      completedSeconds: actualCompletedSeconds,
-      breakSeconds: finalBreakSecs,
+      ...focusRecordFields({
+        mode, subject, taskId: selectedTaskId, taskTitle: selectedTaskTitle,
+        startedAt: startTimeRef.current, endedAt: now, plannedMinutes,
+        elapsedSeconds: finalFocusSecs, breakSeconds: finalBreakSecs, timerType: currentTimerType,
+      }),
       completed: isCompletedNaturally,
-      timestamp: Date.now(),
-      dateString: getLocalDateString(startD),
-      startTimeString: `${pad(startD.getHours())}:${pad(startD.getMinutes())}`,
-      endTimeString: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
-      note: selectedTaskTitle || `${resolvedSubjectName} seansı (${actualCompletedMinutes} dk çalışıldı)`,
-      taskId: selectedTaskId,
-      taskTitle: selectedTaskTitle,
       flightInfo:
         mode === 'flight'
           ? {
@@ -899,18 +873,8 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
           : undefined,
     };
 
-    if (isCompletedNaturally && selectedTaskId && onToggleTaskDone) {
-      const target = tasksList.find((t) => t.id === selectedTaskId);
-      if (target && !target.isCompleted) {
-        onToggleTaskDone(selectedTaskId);
-      }
-    }
-
-    // Immediately save completed session to localStorage so even if page is refreshed while viewing the modal, stats are saved
-    try {
-      saveSession(session);
-    } catch {}
-
+    // Persist before displaying the summary, so closing or refreshing it cannot lose the session.
+    onSessionRecorded(session);
     setCompletedSessionData(session);
     setShowCompletionModal(true);
   };
@@ -939,7 +903,6 @@ export const ActiveFocusSession: React.FC<ActiveFocusSessionProps> = ({
       if (userId) {
         const activeRef = doc(db, 'users', userId, 'active_focus', 'current');
         safeSetDoc(activeRef, { isFinished: true, isActive: false, updatedAt: Date.now() }, { merge: true }).catch(() => {});
-        deleteDoc(activeRef).catch(() => {});
         safeSetDoc(
           doc(db, 'users', userId),
           {

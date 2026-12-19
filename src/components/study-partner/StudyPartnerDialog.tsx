@@ -3,29 +3,23 @@ import { ArrowRight, BookOpen, Check, ChevronRight, CircleHelp, Clock3, Globe2, 
 import { createPortal } from 'react-dom';
 import { PartnerGlobe, warmGlobeImage } from './PartnerGlobe';
 import {
-  PARTNER_SESSION_KEY, pausePartnerSession, createWorldPartner, remainingMs, restorePartnerSession,
+  createWorldPartner, remainingMs,
   CITY_HISTORY_KEY, COUNTRY_HISTORY_KEY, NAME_HISTORY_KEY,
-  resumePartnerSession, validMinutes, type Partner, type PartnerSession,
+  validMinutes, type Partner,
 } from './studyPartnerModel';
 import { PARTNER_SCAN_MS } from './flightMotion';
 import { loadCities, readRecent, rememberRecent } from './worldCatalog';
+import type { FocusSession } from '../../types';
+import { isAuxiliaryStorageKey, discardAuxiliary, beginAuxiliary, finishAuxiliary, newAuxiliary, readAuxiliary, toggleAuxiliary } from '../../utils/auxiliaryFocus';
 import './studyPartner.css';
 
 type Stage = 'setup' | 'searching' | 'matched' | 'session' | 'done';
 const presets = [15, 25, 45, 60, 90];
 const infoKey = 'nevo-study-partner-intro-v1';
-const readSession = () => {
-  try { return restorePartnerSession(localStorage.getItem(PARTNER_SESSION_KEY)); } catch { return null; }
-};
-const storeSession = (session: PartnerSession | null) => {
-  try {
-    if (session) localStorage.setItem(PARTNER_SESSION_KEY, JSON.stringify(session));
-    else localStorage.removeItem(PARTNER_SESSION_KEY);
-  } catch { /* Storage is optional. */ }
-};
-
-export default function StudyPartnerDialog({ onClose }: { onClose: () => void }) {
-  const [session, setSession] = useState(readSession);
+export default function StudyPartnerDialog({ onClose, owner, canStart, onRecord }: {
+  onClose: () => void; owner: string; canStart: () => boolean; onRecord: (session: FocusSession) => void;
+}) {
+  const [session, setSession] = useState(() => readAuxiliary('partner', owner));
   const [matchRun, setMatchRun] = useState(0);
   const [stage, setStage] = useState<Stage>(() => session ? 'session' : 'setup');
   const [minutes, setMinutes] = useState(String(session?.minutes ?? 25));
@@ -45,6 +39,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
   const inFlight = useRef(false);
   const [loadingCities, setLoadingCities] = useState(false);
   const [matchError, setMatchError] = useState(false);
+  const [focusBusy, setFocusBusy] = useState(false);
   const valid = validMinutes(Number(minutes));
   const remaining = session ? Math.ceil(remainingMs(session, now) / 1000) : 0;
   const progress = session ? Math.max(0, Math.min(1, 1 - remaining / (session.minutes * 60))) : 0;
@@ -79,7 +74,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
       const current = Date.now();
       setNow(current);
       if (session && remainingMs(session, current) <= 0) {
-        storeSession(null);
+        finishAuxiliary('partner', session, current, false, onRecord);
         setConfirmExit(false);
         setStage('done');
       }
@@ -94,7 +89,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
       window.clearTimeout(deadline);
       document.removeEventListener('visibilitychange', update);
     };
-  }, [stage, session]);
+  }, [stage, session, onRecord]);
 
   useEffect(() => {
     if (stage !== 'searching' || !visualReady) return;
@@ -133,10 +128,12 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
   function start() {
     if (!partner || !valid) return;
     const current = Date.now();
-    const next = { partner, goal: goal.trim(), minutes: Number(minutes), pausedMs: null, deadline: current + Number(minutes) * 60_000 };
+    const next = newAuxiliary({ partner, goal: goal.trim(), minutes: Number(minutes), pausedMs: null,
+      deadline: current + Number(minutes) * 60_000 }, 'partner', owner, current);
+    if (!canStart() || !beginAuxiliary('partner', next, current)) { setFocusBusy(true); return; }
+    setFocusBusy(false);
     setNow(current);
     setSession(next);
-    storeSession(next);
     setReflection(null);
     setStage('session');
   }
@@ -144,14 +141,24 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
     if (stage === 'session') { setConfirmExit(true); return; }
     onClose();
   }
+  function refreshPartner() {
+    const latest = readAuxiliary('partner', owner);
+    if (latest) setSession(latest);
+    else if (session && session.deadline !== null && remainingMs(session, Date.now()) === 0) setStage('done');
+    else onClose();
+  }
+  useEffect(() => {
+    if (stage !== 'session' || !session) return;
+    const storage = (e: StorageEvent) => { if (isAuxiliaryStorageKey(e.key)) refreshPartner(); };
+    window.addEventListener('storage', storage);
+    return () => window.removeEventListener('storage', storage);
+  }, [stage, session, owner, onClose]);
   function togglePause() {
     if (!session) return;
     const current = Date.now();
-    if (remainingMs(session, current) <= 0) return;
-    const next = paused ? resumePartnerSession(session, current) : pausePartnerSession(session, current);
-    setNow(current);
-    setSession(next);
-    storeSession(next);
+    const next = toggleAuxiliary('partner', session, current);
+    if (next) { setNow(current); setSession(next); }
+    else refreshPartner();
   }
   function restart(samePerson: boolean) {
     setSession(null);
@@ -202,6 +209,7 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
               <p>{partner.city}, {partner.country} <span className="sp-middle">·</span> {minutes} dakikalık ortak seans</p>
               <button className="sp-primary" onClick={start}><Play size={17} fill="currentColor" /> Birlikte başla</button>
               {matchError && <p role="alert">Şehir kataloğu yüklenemedi.</p>}
+              {focusBusy && <p role="alert">Önce açık olan odak seansını bitir.</p>}
               <button className="sp-ghost" disabled={loadingCities} onClick={() => void beginMatch()}>{loadingCities ? 'Şehirler yükleniyor…' : 'Başka partner seç'} <ChevronRight size={15} /></button>
             </> : <><p>{minutes} dakikalık seans hazırlanıyor.</p>
               <div className="sp-scan-track" aria-hidden="true">{visualReady && <span style={{ '--scan-duration': `${PARTNER_SCAN_MS}ms` } as React.CSSProperties} />}</div>
@@ -224,10 +232,11 @@ export default function StudyPartnerDialog({ onClose }: { onClose: () => void })
             <span style={{ transform: `scaleX(${progress})` }} />
           </div>
           {confirmExit ? <div className="sp-exit" role="group" aria-label="Seans seçenekleri">
-            <b>Seans devam ediyor.</b>
+            <b>{paused ? 'Seans molada.' : 'Seans devam ediyor.'}</b>
             <p>Arka planda bırakabilir veya şimdi bitirebilirsin.</p>
             <button className="sp-secondary" onClick={onClose}>Arka planda bırak</button>
-            <button className="sp-ghost sp-danger" onClick={() => { storeSession(null); onClose(); }}>Seansı bitir</button>
+            <button className="sp-ghost sp-danger" onClick={() => { if (session) finishAuxiliary('partner', session, Date.now(), true, onRecord); onClose(); }}>Seansı bitir ve süreyi kaydet</button>
+            <button type="button" className="sp-ghost" onClick={() => { if (session) discardAuxiliary('partner', session); onClose(); }}>Kaydetmeden çık</button>
             <button className="sp-ghost" onClick={() => setConfirmExit(false)}>Vazgeç</button>
           </div> : <button className="sp-secondary" onClick={togglePause}>
             {paused ? <Play size={16} /> : <Pause size={16} />} {paused ? 'Devam et' : 'Mola ver'}

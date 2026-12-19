@@ -39,8 +39,6 @@ interface FloatingMiniFocusPillProps {
   onToggleBreak?: () => void;
   onToggleAudio?: () => void;
   isAudioPlaying?: boolean;
-  onComplete?: () => void;
-  onDismiss?: () => void;
   isMobile?: boolean;
 }
 

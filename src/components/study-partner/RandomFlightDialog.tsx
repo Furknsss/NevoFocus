@@ -3,25 +3,17 @@ import { createPortal } from 'react-dom';
 import { ArrowRight, Check, Clock3, Globe2, MapPin, Pause, Plane, Play, RotateCcw, X } from 'lucide-react';
 import { AIRPORT_HOLD_MS, FLIGHT_SCAN_MS, flightProgress } from './flightMotion';
 import { PartnerGlobe, warmGlobeImage } from './PartnerGlobe';
-import { AIRPORT_HISTORY_KEY, FLIGHT_SESSION_KEY, ROUTE_HISTORY_KEY, flightBands, flightRemaining,
-  readableDuration, restoreFlight, routeKey, selectRoute, type Flight, type FlightBand, type Route,
+import { AIRPORT_HISTORY_KEY, ROUTE_HISTORY_KEY, flightBands, flightRemaining,
+  readableDuration, routeKey, selectRoute, type FlightBand, type Route,
 } from './randomFlightModel';
 import { countryLabel, loadAirports, readRecent, rememberRecent, type Airport } from './worldCatalog';
+import type { FocusSession } from '../../types';
+import { isAuxiliaryStorageKey, discardAuxiliary, beginAuxiliary, finishAuxiliary, newAuxiliary, readAuxiliary, toggleAuxiliary } from '../../utils/auxiliaryFocus';
 import './studyPartner.css';
 import './randomFlight.css';
 
 type Phase = 'setup' | 'origin-spin' | 'origin-found' | 'arrival-spin' | 'ticket' | 'flying' | 'landed';
 const num = new Intl.NumberFormat('tr');
-function readFlight() {
-  try { return restoreFlight(localStorage.getItem(FLIGHT_SESSION_KEY)); } catch { return null; }
-}
-function writeFlight(value: Flight | null) {
-  try {
-    if (value) localStorage.setItem(FLIGHT_SESSION_KEY, JSON.stringify(value));
-    else localStorage.removeItem(FLIGHT_SESSION_KEY);
-  } catch { /* Optional storage */ }
-}
-
 function AirportField({ label, airport }: { label: string; airport?: Airport }) {
   return <div className="rf-stop">
     <small>{label}</small>
@@ -31,8 +23,10 @@ function AirportField({ label, airport }: { label: string; airport?: Airport }) 
   </div>;
 }
 
-export default function RandomFlightDialog({ onClose }: { onClose: () => void }) {
-  const [flight, setFlight] = useState(readFlight);
+export default function RandomFlightDialog({ onClose, owner, canStart, onRecord }: {
+  onClose: () => void; owner: string; canStart: () => boolean; onRecord: (session: FocusSession) => void;
+}) {
+  const [flight, setFlight] = useState(() => readAuxiliary('random-flight', owner));
   const [route, setRoute] = useState<Route | null>(flight);
   const [phase, setPhase] = useState<Phase>(flight ? 'flying' : 'setup');
   const [band, setBand] = useState<FlightBand>(flightBands[0]);
@@ -95,7 +89,7 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
       const stamp = Date.now();
       setNow(stamp);
       if (flightRemaining(flight, stamp) <= 0) {
-        writeFlight(null);
+        finishAuxiliary('random-flight', flight, stamp, false, onRecord);
         setShowExit(false);
         setPhase('landed');
       }
@@ -106,7 +100,7 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
     const deadline = window.setTimeout(update, Math.max(0, flight.deadline - Date.now()));
     document.addEventListener('visibilitychange', update);
     return () => { clearInterval(interval); clearTimeout(deadline); document.removeEventListener('visibilitychange', update); };
-  }, [flight, isFlying]);
+  }, [flight, isFlying, onRecord]);
 
   async function findRoute() {
     if (pending.current) return;
@@ -130,16 +124,30 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
   function start() {
     if (!route) return;
     const stamp = Date.now();
-    const next = { ...route, deadline: stamp + route.minutes * 60_000, pausedMs: null };
-    setFlight(next); writeFlight(next); setNow(stamp); setPhase('flying');
+    const next = newAuxiliary({ ...route, deadline: stamp + route.minutes * 60_000, pausedMs: null }, 'random-flight', owner, stamp);
+    if (!canStart() || !beginAuxiliary('random-flight', next, stamp)) {
+      setError('Önce açık olan odak seansını bitir.'); return;
+    }
+    setError(''); setFlight(next); setNow(stamp); setPhase('flying');
   }
+  function refreshFlight() {
+    const latest = readAuxiliary('random-flight', owner);
+    if (latest) setFlight(latest);
+    else if (flight && flight.deadline !== null && flightRemaining(flight, Date.now()) === 0) setPhase('landed');
+    else onClose();
+  }
+  useEffect(() => {
+    if (!isFlying || !flight) return;
+    const storage = (e: StorageEvent) => { if (isAuxiliaryStorageKey(e.key)) refreshFlight(); };
+    window.addEventListener('storage', storage);
+    return () => window.removeEventListener('storage', storage);
+  }, [flight, isFlying, owner, onClose]);
   function togglePause() {
     if (!flight) return;
-    const stamp = Date.now(), left = flightRemaining(flight, stamp);
-    if (!left) return;
-    const next = paused ? { ...flight, deadline: stamp + left, pausedMs: null }
-      : { ...flight, deadline: null, pausedMs: left };
-    setFlight(next); writeFlight(next); setNow(stamp);
+    const stamp = Date.now();
+    const next = toggleAuxiliary('random-flight', flight, stamp);
+    if (next) { setFlight(next); setNow(stamp); }
+    else refreshFlight();
   }
   const requestClose = () => isFlying ? setShowExit(true) : onClose();
   // Both reveals and the airborne map share one renderer so camera transitions stay continuous.
@@ -209,9 +217,10 @@ export default function RandomFlightDialog({ onClose }: { onClose: () => void })
               <span style={{ transform: `scaleX(${progress})` }} />
             </div>
             {showExit ? <div className="sp-exit" role="group" aria-label="Uçuş seçenekleri">
-              <b>Uçuş devam ediyor.</b>
+              <b>{paused ? 'Uçuş molada.' : 'Uçuş devam ediyor.'}</b>
               <button type="button" className="sp-secondary" onClick={onClose}>Arka planda bırak</button>
-              <button type="button" className="sp-ghost sp-danger" onClick={() => { writeFlight(null); onClose(); }}>Uçuşu bitir</button>
+              <button type="button" className="sp-ghost sp-danger" onClick={() => { if (flight) finishAuxiliary('random-flight', flight, Date.now(), true, onRecord); onClose(); }}>Uçuşu bitir ve süreyi kaydet</button>
+            <button type="button" className="sp-ghost" onClick={() => { if (flight) discardAuxiliary('random-flight', flight); onClose(); }}>Kaydetmeden çık</button>
               <button type="button" className="sp-ghost" onClick={() => setShowExit(false)}>Vazgeç</button>
             </div> : <button type="button" className="sp-secondary" onClick={togglePause}>
               {paused ? <Play size={16} /> : <Pause size={16} />} {paused ? 'Devam et' : 'Mola ver'}

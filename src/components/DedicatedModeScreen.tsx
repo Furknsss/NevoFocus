@@ -18,7 +18,7 @@ import {
   Globe2,
   ArrowRight
 } from 'lucide-react';
-import { FocusModeType, SubjectItem, FocusTask, FlightAirport, UserProfile, SERBEST_CALISMA_SUBJECT } from '../types';
+import { FocusModeType, FocusSession, SubjectItem, FocusTask, FlightAirport, UserProfile, SERBEST_CALISMA_SUBJECT } from '../types';
 import { ALL_AIRPORTS, TURKEY_AIRPORTS, WORLD_AIRPORTS } from '../utils/airports';
 import { WorldMap2DFlight } from './visuals/WorldMap2DFlight';
 import { ActiveClimbCanvas } from './visuals/ActiveClimbCanvas';
@@ -26,6 +26,7 @@ import { ActiveDiveCanvas } from './visuals/ActiveDiveCanvas';
 import { ActiveForestCanvas } from './visuals/ActiveForestCanvas';
 import { BoardingPassCard } from './flight/BoardingPassCard';
 import { soundEngine } from '../utils/audio';
+import type { AuxiliaryKind } from '../utils/focusSessionRecord';
 
 const StudyPartnerDialog = lazy(() => import('./study-partner/StudyPartnerDialog'));
 const RandomFlightDialog = lazy(() => import('./study-partner/RandomFlightDialog'));
@@ -48,6 +49,11 @@ interface DedicatedModeScreenProps {
   onChangeTimerType: (type: 'countdown' | 'stopwatch') => void;
   onAddNewTask?: (task: Omit<FocusTask, 'id' | 'createdAt'>) => void;
   onStartActiveSession: () => void;
+  regularFocusBusy: boolean;
+  auxiliaryOwner: string | null;
+  auxiliaryActive: AuxiliaryKind[];
+  onRecordFocus: (session: FocusSession) => void;
+  canStartAuxiliary: () => boolean;
   selectedTreeSpecies?: string;
   onSelectTreeSpecies?: (species: string) => void;
 }
@@ -69,12 +75,15 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
   timerType,
   onChangeTimerType,
   onAddNewTask,
-  onStartActiveSession,
+  onStartActiveSession, regularFocusBusy, auxiliaryOwner, auxiliaryActive, onRecordFocus, canStartAuxiliary,
   selectedTreeSpecies: propSelectedTreeSpecies,
   onSelectTreeSpecies,
 }) => {
   const [partnerOpen, setPartnerOpen] = useState(false);
   const [randomFlightOpen, setRandomFlightOpen] = useState(false);
+  const busy = regularFocusBusy || auxiliaryActive.length > 0;
+  const auxUnavailable = (kind: AuxiliaryKind) =>
+    !auxiliaryOwner || regularFocusBusy || (auxiliaryActive.length > 0 && !auxiliaryActive.includes(kind));
   const [selectedPeak, setSelectedPeak] = useState('Kaçkar Zirvesi (3,937m)');
   const [localTreeSpecies, setLocalTreeSpecies] = useState('Meşe Ağacı');
   const selectedTreeSpecies = propSelectedTreeSpecies || localTreeSpecies;
@@ -98,6 +107,7 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
   ];
 
   const handleStart = () => {
+    if (busy) return;
     soundEngine.playClick();
     if (!selectedTask) {
       onSelectSubject(SERBEST_CALISMA_SUBJECT);
@@ -289,7 +299,7 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
                   value={durationMinutes}
                   onChange={(e) => {
                     const val = parseInt(e.target.value, 10);
-                    if (!isNaN(val) && val > 0) {
+                    if (!isNaN(val) && val > 0 && val <= 360) {
                       onChangeDuration(val);
                     }
                   }}
@@ -304,12 +314,13 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
         {/* 3. BAŞLAT (Start Session Action Button) */}
         <div className="pt-2 text-center">
           <button
-            onClick={handleStart}
-            className={`w-full sm:w-auto px-12 py-4 rounded-full ${accentGradient} hover:brightness-110 text-white font-black text-base sm:text-lg shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer inline-flex items-center justify-center gap-3`}
+            type="button" onClick={handleStart} disabled={busy}
+            className={`w-full sm:w-auto px-12 py-4 rounded-full ${accentGradient} hover:brightness-110 text-white font-black text-base sm:text-lg shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer inline-flex items-center justify-center gap-3 disabled:cursor-not-allowed disabled:opacity-50`}
           >
             <Play className="w-5 h-5 fill-current" />
             <span>{actionText}</span>
           </button>
+          {busy && <p className="mt-2 text-xs text-neutral-400">Yeni seans için önce açık odak seansını bitir.</p>}
         </div>
       </div>
     );
@@ -324,6 +335,13 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
           <span className="rounded-full border border-white/10 bg-neutral-900 px-3 py-1 text-[11px] font-medium text-neutral-300">
             {mode === 'forest' ? 'Orman' : mode === 'climb' ? 'Tırmanış' : mode === 'flight' ? 'Uçuş' : 'Dalış'}
           </span>
+        </div>
+      )}
+
+      {mode !== 'clock' && auxiliaryActive.length > 0 && !regularFocusBusy && (
+        <div className="mb-5 rounded-2xl border border-sky-300/20 bg-slate-900 p-3 text-sm text-sky-100">
+          {auxiliaryActive.includes('partner') && <button type="button" onClick={() => setPartnerOpen(true)} className="block p-2 font-semibold">Ortak Masa’ya dön</button>}
+          {auxiliaryActive.includes('random-flight') && <button type="button" onClick={() => setRandomFlightOpen(true)} className="block p-2 font-semibold">Rastgele Uçuş’a dön</button>}
         </div>
       )}
 
@@ -628,8 +646,8 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
             Çalışırken süre, mola ve duraklatma kontrolleri tek ekranda kalır.
           </p>
 
-          <button type="button" onClick={() => { soundEngine.playClick(); setPartnerOpen(true); }}
-            className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border border-sky-300/25 bg-[#0e192c] p-3 text-left transition hover:border-sky-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200 sm:gap-5 sm:px-5">
+          <button type="button" disabled={auxUnavailable('partner')} onClick={() => { soundEngine.playClick(); setPartnerOpen(true); }}
+            className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border disabled:cursor-not-allowed disabled:opacity-50 border-sky-300/25 bg-[#0e192c] p-3 text-left transition hover:border-sky-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200 sm:gap-5 sm:px-5">
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-r from-cyan-400/12 via-transparent to-indigo-400/15" />
             <span className="relative grid size-12 shrink-0 place-items-center rounded-2xl border border-sky-200/25 bg-sky-300/10 text-sky-200 sm:size-14">
               <Globe2 aria-hidden="true" className="size-6" />
@@ -641,12 +659,9 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
             </span>
             <ArrowRight aria-hidden="true" className="relative size-5 shrink-0 text-sky-100 transition group-hover:translate-x-1 motion-reduce:transition-none" />
           </button>
-          {partnerOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Ortak masa hazırlanıyor…</p>}>
-            <StudyPartnerDialog onClose={() => setPartnerOpen(false)} />
-          </Suspense>}
 
-          <button type="button" onClick={() => { soundEngine.playClick(); setRandomFlightOpen(true); }}
-            className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border border-orange-200/25 bg-[#221a19] p-3 text-left transition hover:border-orange-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-200 sm:gap-5 sm:px-5">
+          <button type="button" disabled={auxUnavailable('random-flight')} onClick={() => { soundEngine.playClick(); setRandomFlightOpen(true); }}
+            className="group relative flex min-h-[88px] w-full items-center gap-3 overflow-hidden rounded-3xl border disabled:cursor-not-allowed disabled:opacity-50 border-orange-200/25 bg-[#221a19] p-3 text-left transition hover:border-orange-200/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-200 sm:gap-5 sm:px-5">
             <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-r from-orange-400/15 via-transparent to-sky-400/10" />
             <span className="relative grid size-12 shrink-0 place-items-center rounded-2xl border border-orange-200/25 bg-orange-300/10 text-orange-200 sm:size-14">
               <Plane aria-hidden="true" className="size-6" />
@@ -658,11 +673,15 @@ export const DedicatedModeScreen: React.FC<DedicatedModeScreenProps> = ({
             </span>
             <ArrowRight aria-hidden="true" className="relative size-5 shrink-0 text-orange-100 transition group-hover:translate-x-1 motion-reduce:transition-none" />
           </button>
-          {randomFlightOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Uçuş ekranı hazırlanıyor…</p>}>
-            <RandomFlightDialog onClose={() => setRandomFlightOpen(false)} />
-          </Suspense>}
+
         </div>
       )}
+      {auxiliaryOwner && !regularFocusBusy && partnerOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Ortak masa hazırlanıyor…</p>}>
+        <StudyPartnerDialog key={auxiliaryOwner} owner={auxiliaryOwner} canStart={canStartAuxiliary} onRecord={onRecordFocus} onClose={() => setPartnerOpen(false)} />
+      </Suspense>}
+      {auxiliaryOwner && !regularFocusBusy && randomFlightOpen && <Suspense fallback={<p role="status" className="text-center text-sm text-slate-300">Uçuş ekranı hazırlanıyor…</p>}>
+        <RandomFlightDialog key={auxiliaryOwner} owner={auxiliaryOwner} canStart={canStartAuxiliary} onRecord={onRecordFocus} onClose={() => setRandomFlightOpen(false)} />
+      </Suspense>}
     </div>
   );
 };
