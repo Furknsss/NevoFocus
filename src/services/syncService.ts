@@ -4,6 +4,7 @@ import type { User } from 'firebase/auth';
 import { FocusSession, FocusTask, UserProfile } from '../types';
 import {
   historyStorageKey,
+  getHistoryOwner,
   getStoredSessions,
   setAllStoredSessions,
   getStoredTasks,
@@ -214,7 +215,7 @@ export async function syncAllToFirestore(
 ): Promise<SyncResult> {
   const currentProfile = profile || getStoredProfile();
   const account = auth.currentUser;
-  if (!account || (user && account.uid !== user.uid)) return {
+  if (!account || getHistoryOwner() !== account.uid || (user && account.uid !== user.uid)) return {
     success: false, sessionsUploaded: 0, tasksUploaded: 0,
     message: 'Bulut yedeklemesi için kendi hesabınla giriş yap.', timestamp: Date.now(),
   };
@@ -380,7 +381,7 @@ export async function syncAllToFirestore(
       );
     }
 
-    if (auth.currentUser?.uid !== uid) return {
+    if (auth.currentUser?.uid !== uid || getHistoryOwner() !== uid) return {
       success: false, sessionsUploaded: 0, tasksUploaded: 0, timestamp: Date.now(),
     };
     const now = Date.now();
@@ -458,7 +459,7 @@ export async function restoreAllFromFirestore(
   message: string;
 }> {
   const account = auth.currentUser;
-  if (!account || (user && account.uid !== user.uid)) return {
+  if (!account || getHistoryOwner() !== account.uid || (user && account.uid !== user.uid)) return {
     success: false, sessions: [], tasks: [], message: 'Bulut kayıtlarını geri yüklemek için kendi hesabınla giriş yap.',
   };
   const { uid } = account;
@@ -599,11 +600,11 @@ export async function restoreAllFromFirestore(
     }
 
     // A sign-out/account change can happen while cloud reads are pending.
-    if (auth.currentUser?.uid !== uid) return {
+    if (auth.currentUser?.uid !== uid || getHistoryOwner() !== uid) return {
       success: false, sessions: [], tasks: [], message: 'Hesap değişti, geri yükleme durduruldu.',
     };
     // Persist deleted IDs locally
-    if (auth.currentUser?.uid !== uid) return {
+    if (auth.currentUser?.uid !== uid || getHistoryOwner() !== uid) return {
       success: false, sessions: [], tasks: [], message: 'Hesap değişti; eşitleme durduruldu.',
     };
 

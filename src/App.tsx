@@ -201,6 +201,8 @@ export default function App() {
     // Check Spotify OAuth redirect code (?code=...) on app load
     spotifyService.checkRedirectCode();
 
+    // Migrate legacy storage before a sign-in form can replace its previous owner.
+    setHistoryOwner(auth.currentUser?.uid ?? null);
     const loadedSessions = getStoredSessions();
     const loadedTasks = getStoredTasks();
     const loadedProfile = getStoredProfile();
@@ -367,8 +369,12 @@ export default function App() {
       setHistoryOwner(user?.uid ?? null);
       setCurrentUser(user);
       setSessions(getStoredSessions());
-      setTasks(getStoredTasks());
-      setSelectedTask(null);
+      const ownedTasks = getStoredTasks();
+      setTasks(ownedTasks);
+      try {
+        const runningTask = JSON.parse(localStorage.getItem('fokus_active_session_running') || 'null')?.selectedTaskId;
+        setSelectedTask(ownedTasks.find(task => task.id === runningTask) || null);
+      } catch { setSelectedTask(null); }
       setCloudActiveSession(null);
 
       if (user) {

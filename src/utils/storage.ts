@@ -79,6 +79,7 @@ const STORAGE_KEYS = {
 type HistoryKey = 'SESSIONS' | 'TASKS';
 type HistoryRecord = FocusSession | FocusTask;
 let historyOwner: string | null = null;
+export const getHistoryOwner = () => historyOwner;
 
 export function historyStorageKey(base: string, owner = historyOwner): string {
   return `${base}:${owner ? `account:${encodeURIComponent(owner)}` : 'guest'}`;
